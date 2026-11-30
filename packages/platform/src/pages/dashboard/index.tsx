@@ -303,18 +303,18 @@ type TFn = (key: string, vars?: Record<string, unknown>) => string
 
 /** 「10月31日星期六」—— 按**显示时区**取今天（不是浏览器时区），格式跟界面语言 */
 function todayLine(): string {
-  return new Date().toLocaleDateString(currentLanguage(), {
+  return new Intl.DateTimeFormat(currentLanguage(), {
     month: 'long',
     day: 'numeric',
     weekday: 'long',
     timeZone: getDisplayTimeZone(),
-  })
+  }).format(Date.now())
 }
 
 /** 「下午好，孙强」—— 时段按显示时区算。整句一个 key（英文的逗号、语序和中文不一样） */
 function greeting(name: string, t: TFn): string {
   const hour = Number(
-    new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: getDisplayTimeZone() }).format(new Date())
+    new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: getDisplayTimeZone() }).format(Date.now())
   )
   if (hour < 5) return t('夜深了，{{name}}', { name })
   if (hour < 11) return t('上午好，{{name}}', { name })

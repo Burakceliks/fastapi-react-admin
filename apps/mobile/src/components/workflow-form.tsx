@@ -33,6 +33,7 @@ import {
   type FormSchema,
 } from '@/lib/workflow'
 import { formRules, isEmpty } from '@admin/api'
+import { wallClock } from '@admin/i18n'
 
 /**
  * 审批表单渲染器（原生版）—— 发起页、审批人可编辑字段、被退回后重新提交**三处用同一个**。
@@ -438,15 +439,16 @@ function Calendar({
   onDone: (v: string[]) => void
 }) {
   const { t } = useTranslation()
-  const now = new Date()
-  const today = ymd(now.getFullYear(), now.getMonth(), now.getDate())
+  // 「今天」按账号的显示时区算，和网页端日期选择器的「今天」同一个口径（#474）。传的是 Date.now()，不会是 null
+  const now = wallClock() ?? { year: 1970, month: 1, day: 1 }
+  const today = ymd(now.year, now.month - 1, now.day)
   const [sel, setSel] = React.useState<string[]>(initial.filter((s) => DATE_RE.test(s)))
   const anchor = sel[0] ?? today
   const [ym, setYm] = React.useState(() => ({ y: Number(anchor.slice(0, 4)), m: Number(anchor.slice(5, 7)) - 1 }))
 
-  const first = new Date(ym.y, ym.m, 1)
-  const lead = (first.getDay() + 6) % 7 // 周一 = 0
-  const count = new Date(ym.y, ym.m + 1, 0).getDate()
+  // 网格只是日历算术，用 UTC 的字段算 —— 和哪个时区无关，也不经过设备时区
+  const lead = (new Date(Date.UTC(ym.y, ym.m, 1)).getUTCDay() + 6) % 7 // 周一 = 0
+  const count = new Date(Date.UTC(ym.y, ym.m + 1, 0)).getUTCDate()
   const cells: (string | null)[] = [
     ...Array.from({ length: lead }, () => null),
     ...Array.from({ length: count }, (_, i) => ymd(ym.y, ym.m, i + 1)),

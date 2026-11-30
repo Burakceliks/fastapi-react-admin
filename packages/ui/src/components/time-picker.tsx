@@ -7,6 +7,7 @@ import { Button } from "@admin/ui/components/button"
 import { PickerField } from "@admin/ui/components/picker-field"
 import { useT } from "@admin/ui/lib/i18n"
 import { cn } from "@admin/ui/lib/utils"
+import { wallNow } from "@admin/ui/lib/wall-clock"
 import {
   isTimeDisabled,
   joinTime,
@@ -297,7 +298,8 @@ export function TimePicker({
           className="h-7 px-2"
           data-testid={testId && `${testId}-now`}
           onClick={() => {
-            const n = new Date()
+            // 显示时区的钟点，不是浏览器的（#474）
+            const n = wallNow()
             const v = joinTime(snapTime([n.getHours(), n.getMinutes(), hideSeconds ? 0 : n.getSeconds()], rules))
             if (!isTimeDisabled(splitTime(v)!, rules)) pickDraft(v)
           }}

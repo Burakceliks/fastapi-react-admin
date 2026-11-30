@@ -9,18 +9,12 @@
  * 值的约定见 `datetime-picker.tsx` 头注释：对外一律是**本地时间串**，进出都不经过 Date。
  */
 
+import { wallToday } from "../lib/wall-clock"
+
+// 显示时区和「现在」收在 `lib/wall-clock.ts`（#474）；这两个名字在这里转出是为了不动原来的调用方
+export { getDateTimePickerTimeZone, setDateTimePickerTimeZone } from "../lib/wall-clock"
+
 export const p2 = (n: number) => String(n).padStart(2, "0")
-
-let displayTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-
-/** The host app supplies the timezone used by picker presets. */
-export function setDateTimePickerTimeZone(timeZone: string | null | undefined): void {
-  displayTimeZone = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-}
-
-export function getDateTimePickerTimeZone(): string {
-  return displayTimeZone
-}
 
 /** `Date` → `'YYYY-MM-DD'`（本地时区，不是 UTC） */
 export function toDateStr(d: Date): string {
@@ -58,16 +52,9 @@ export function stampValue(d: Date, opts: { withTime?: boolean; endOfDay?: boole
   return `${day} ${opts.time ?? (opts.endOfDay ? "23:59:59" : "00:00:00")}`
 }
 
-/** Convert an instant into the calendar date in an IANA timezone. */
-export function dateAtTimeZone(now: Date, timeZone: string): Date {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-  }).formatToParts(now)
-  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value)
-  return new Date(part('year'), part('month') - 1, part('day'))
+/** 某个时刻在某个时区里是哪一天（零点的盒子） */
+export function dateAtTimeZone(now: number | Date, timeZone: string): Date {
+  return wallToday(now, timeZone)
 }
 
 export type RangePresetKey = 'today' | 'yesterday' | 'd7' | 'd30' | 'thisMonth' | 'lastMonth'
@@ -78,7 +65,7 @@ export function presetRangeAtTimeZone(
   key: RangePresetKey,
   timeZone: string,
   withTime = false,
-  now = new Date()
+  now: number | Date = Date.now()
 ): RangeValue {
   const today = dateAtTimeZone(now, timeZone)
   const startOf = (d: Date) => stampValue(d, { withTime, endOfDay: false })

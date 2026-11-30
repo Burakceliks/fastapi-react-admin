@@ -10,6 +10,7 @@ import { enUS, zhCN } from "react-day-picker/locale"
 
 import { cn } from "@admin/ui/lib/utils"
 import { useLang, useT } from "@admin/ui/lib/i18n"
+import { wallToday } from "@admin/ui/lib/wall-clock"
 import { Button, buttonVariants } from "@admin/ui/components/button"
 import {
   IconChevronDown,
@@ -109,9 +110,11 @@ function Calendar({
   startMonth,
   endMonth,
   numberOfMonths = 1,
-  today,
+  today: todayProp,
   ...props
 }: CalendarProps) {
+  // 「今天」那一格和没有值时停在哪个月：按显示时区，不让 react-day-picker 自己拿浏览器的 `new Date()`（#474）
+  const today = todayProp ?? wallToday()
   const t = useT()
   const lang = useLang()
   const defaultClassNames = getDefaultClassNames()
@@ -417,7 +420,8 @@ function PanelGrid({
   onHover?: (kind: PanelKind, serial: number | undefined) => void
 }) {
   const gridRef = React.useRef<HTMLDivElement>(null)
-  const now = new Date()
+  // 面板上标「当前年 / 当前月」那一格：显示时区的今天（#474）
+  const now = wallToday()
   const minY = bounds.startMonth?.getFullYear()
   const maxY = bounds.endMonth?.getFullYear()
 

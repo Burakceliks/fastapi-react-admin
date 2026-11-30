@@ -286,7 +286,7 @@ export default function HomeScreen() {
  * ⚠️ 返回的是 **key**，由调用处 `t()`。函数在模块级、拿不到 hook 的 `t`。
  */
 function greeting() {
-  const h = new Date().getHours()
+  const h = new Date().getHours() // tz-ok: 问候语说的是「你现在」，刻意按设备钟点（见上面的注释），不按账号的显示时区
   if (h < 6) return '夜深了'
   if (h < 12) return '上午好'
   if (h < 14) return '中午好'

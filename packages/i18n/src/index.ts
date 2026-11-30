@@ -262,6 +262,7 @@ export function t(key: string, vars?: Record<string, unknown>): string {
  */
 export {
   BASE_TIME_ZONE,
+  calendarDaysBetween,
   dateKey,
   formatDateTime,
   formatDateTimeShort,
@@ -269,7 +270,9 @@ export {
   setDisplayTimeZone,
   setLegacyTimeZone,
   toEpochMs,
+  wallClock,
   type ServerTime,
+  type WallClock,
 } from './datetime'
 
 export { i18next }
