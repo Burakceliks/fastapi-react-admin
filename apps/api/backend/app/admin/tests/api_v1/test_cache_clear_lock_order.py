@@ -76,6 +76,13 @@ async def _session(lock_ms: int) -> AsyncIterator[AsyncSession]:
 async def _wait_until_blocked_by(spid: int, timeout: float = 10.0) -> None:
     """等到有请求被 `spid` 挡住 —— 确认 B 已经走到「等 A 的行」那一步，不靠 sleep 猜"""
     async with _session(1000) as probe:
+        # 看别人的会话要 VIEW SERVER STATE（CI 用 sa，有）。没有这个权限时只看得见自己 ——
+        # 那就不是「B 没被挡住」，直接跳过
+        visible = await probe.scalar(
+            text('SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id = :spid'), {'spid': spid}
+        )
+        if not visible:
+            pytest.skip('看不到别的会话（缺 VIEW SERVER STATE 权限），判断不了 B 有没有被 A 挡住')
         for _ in range(int(timeout / 0.05)):
             blocked = await probe.scalar(
                 text('SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = :spid'), {'spid': spid}

@@ -81,3 +81,9 @@ class AudienceKind(StrEnum):
     #: 角色（只认启用的角色）
     role = 'role'
     user = 'user'
+
+
+#: 🔴 IN 列表一批最多放这么多个 ID（#472）。SQL Server 一条请求最多 2100 个参数（实测 2098 个起报 42000），
+#: 而「清空已读」「全部已读」「撤回定向公告」「受众解析」拿的是一个人 / 一条公告的**全部**行，没有上限 —— 不分批的话
+#: 攒到两千多条之后这几个按钮对这个人就永久 500。和 `common/data_change/capture.py` 同一个数
+IN_BATCH = 500

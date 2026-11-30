@@ -14,7 +14,7 @@ from sqlalchemy import select
 from backend.app.admin.model import User
 from backend.plugin.core import check_plugin_installed
 from backend.plugin.notification.crud.crud_channel import notification_policy_dao, notification_pref_dao
-from backend.plugin.notification.enums import EXTERNAL_CHANNELS, NotificationChannel, PolicyMode
+from backend.plugin.notification.enums import EXTERNAL_CHANNELS, IN_BATCH, NotificationChannel, PolicyMode
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -106,7 +106,7 @@ async def resolve(db: AsyncSession, kind: NotificationKind, user_ids: Sequence[i
     }
     users: dict[int, Any] = {}
     # IN 列表分批：手动发送的收件人没有上限，SQL Server 一条请求最多 2100 个参数（#472）
-    for batch in batched(dict.fromkeys(user_ids), 500):
+    for batch in batched(dict.fromkeys(user_ids), IN_BATCH):
         users.update({u.id: u for u in (await db.execute(select(*_RECIPIENT_COLUMNS).where(User.id.in_(batch)))).all()})
 
     routes: list[Route] = []

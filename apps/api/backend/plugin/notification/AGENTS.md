@@ -260,7 +260,7 @@ SQL Server 上新表不是 IDENTITY；autogenerate 和迁移后的库比对没�
 **根因**：`delete_read` / `mark_all_read` 先取这个人的**全部**通知 ID（没有上限，`sys_notification` 也没有保留期清理），再原样塞进
 `IN (…)`。SQL Server 一条请求最多 2100 个参数（实测 2097 个正常、2098 个起报 42000，再多是 07002 `COUNT field incorrect`）。
 **修法**：`crud_notification.py` 里凡是拿一批 ID 做 IN 的（`get_read_map` · `get_own_ids` · `get_explicit_ack_ids` · `delete_reads` ·
-逻辑删除 `_soft_delete`）按 `_IN_BATCH = 500` 分批（`itertools.batched`，和 `common/data_change/capture.py` 同一个数）；
-`crud_channel.get_for_users`、`routing.resolve` 取收件人同样分批。⚠️ 测试的清理夹具也要分批 / 用子查询，否则造了两千条的那条用例里清理自己先炸。
+逻辑删除 `_soft_delete`）按 `IN_BATCH = 500`（`enums.py`，各处共用这一个数）分批（`itertools.batched`，和 `common/data_change/capture.py` 同一个数）；
+`crud_channel.get_for_users`、`routing.resolve` 取收件人、`audience.py` 解析公告受众（点名的人 · 部门树展开后的部门）同样分批。⚠️ 测试的清理夹具也要分批 / 用子查询，否则造了两千条的那条用例里清理自己先炸。
 **实测证据**（2026-11-30，SQL Server 私有库）：`tests/test_notification.py` 新增一条（造 2300 条点名给 admin 的未读 → 全部已读 → 清空已读），
 把批量调到 100000（等于不分批）→ 红在「全部已读」的 `07002 COUNT field incorrect`；修后本目录 131 条全绿。这条只有在 SQL Server 上才会红（CI 的 `pytest · SQL Server` job）。

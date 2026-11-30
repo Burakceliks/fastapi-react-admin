@@ -7,15 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.security.data_scope import DataScopedCRUD
 from backend.plugin.notification.audience import Viewer, audience_admits
+from backend.plugin.notification.enums import IN_BATCH
 from backend.plugin.notification.model import Notification, NotificationRead
 from backend.plugin.notification.schema.notification import CreateNotificationParam
 from backend.plugin.notification.sources import explicit_ack_clause
 from backend.utils.timezone import timezone
-
-#: 🔴 IN 列表一批最多放这么多个 ID（#472）。SQL Server 一条请求最多 2100 个参数（实测 2098 个起报 42000），
-#: 而「清空已读」「全部已读」「撤回定向公告」拿的是一个人 / 一条公告的**全部**行，没有上限 —— 不分批的话
-#: 攒到两千多条之后这几个按钮对这个人就永久 500。和 `common/data_change/capture.py` 同一个数
-_IN_BATCH = 500
 
 
 def visible_to(viewer: Viewer) -> ColumnElement[bool]:
@@ -163,7 +159,7 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         :return:
         """
         out: dict[int, datetime] = {}
-        for batch in batched(dict.fromkeys(pks), _IN_BATCH):
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
             stmt = select(NotificationRead.notification_id, NotificationRead.read_time).where(
                 NotificationRead.user_id == user_id,
                 NotificationRead.notification_id.in_(batch),
@@ -251,7 +247,7 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         if not pks or needs_ack is None:
             return set()
         out: set[int] = set()
-        for batch in batched(dict.fromkeys(pks), _IN_BATCH):
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
             out.update((await db.scalars(select(Notification.id).where(Notification.id.in_(batch), needs_ack))).all())
         return out
 
@@ -295,7 +291,7 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         if pks is None:
             return list((await db.scalars(select(Notification.id).where(*filters))).all())
         out: list[int] = []
-        for batch in batched(dict.fromkeys(pks), _IN_BATCH):
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
             out.extend((await db.scalars(select(Notification.id).where(*filters, Notification.id.in_(batch)))).all())
         return out
 
@@ -311,10 +307,10 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         return await self._soft_delete(db, pks)
 
     async def _soft_delete(self, db: AsyncSession, pks: Sequence[int]) -> int:
-        """按 ID 逻辑删除，IN 列表分批（见 `_IN_BATCH`）"""
+        """按 ID 逻辑删除，IN 列表分批（见 `IN_BATCH`）"""
         count = 0
         deleted_at = timezone.now()
-        for batch in batched(dict.fromkeys(pks), _IN_BATCH):
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
             count += await self.delete_model_by_column(
                 db,
                 allow_multiple=True,
@@ -407,7 +403,7 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         :return:
         """
         count = 0
-        for batch in batched(dict.fromkeys(pks), _IN_BATCH):
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
             result = await db.execute(delete(NotificationRead).where(NotificationRead.notification_id.in_(batch)))
             count += result.rowcount or 0
         return count
