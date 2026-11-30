@@ -47,6 +47,7 @@ LONG_QUEUE = 'long'
 LONG_TASKS: tuple[str, ...] = (
     'export.run',
     'workflow.ai_review',
+    'open.webhook_deliver_pending',
     'maintenance.*',
 )
 

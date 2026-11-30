@@ -51,6 +51,16 @@ def decode_cursor(cursor: str) -> tuple[datetime, int]:
         raise OpenApiError(400, 'open.bad_cursor') from e
 
 
+def _apply_sync_lookback(updated_since: datetime, lookback_seconds: int) -> datetime:
+    seconds = max(0, lookback_seconds)
+    if seconds == 0:
+        return updated_since
+    try:
+        return updated_since - timedelta(seconds=seconds)
+    except OverflowError:
+        return datetime.min.replace(tzinfo=updated_since.tzinfo)
+
+
 async def _sync(
     db: AsyncSession,
     model: Any,
@@ -65,7 +75,7 @@ async def _sync(
     stmt = select(model, changed.label('changed'))
     if updated_since is not None:
         # 🔴 往回多看一段（#396）：变更时间是写入时刻，长事务里早写、晚提交的行会落在对方的水位之前
-        stmt = stmt.where(changed >= updated_since - timedelta(seconds=max(0, settings.OPEN_SYNC_LOOKBACK_SECONDS)))
+        stmt = stmt.where(changed >= _apply_sync_lookback(updated_since, settings.OPEN_SYNC_LOOKBACK_SECONDS))
     if cursor:
         t, pk = decode_cursor(cursor)
         stmt = stmt.where(or_(changed > t, and_(changed == t, model.id > pk)))

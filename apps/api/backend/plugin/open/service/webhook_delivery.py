@@ -415,8 +415,12 @@ async def _notify_disabled(db: Any, hook: OpenWebhook, app: OpenApp, reason: Web
 # ── worker 入口 ──────────────────────────────────────────────────────────────
 
 
-async def deliver_pending() -> dict[str, int]:
+DELIVER_PENDING_TIME_BUDGET_SECONDS = 60.0
+
+
+async def deliver_pending(time_budget_seconds: float = DELIVER_PENDING_TIME_BUDGET_SECONDS) -> dict[str, int]:
     stats: dict[str, int] = {}
+    deadline = time.monotonic() + max(0.0, time_budget_seconds)
     async with async_db_session.begin() as db:
         stale = await open_webhook_delivery_dao.reclaim_stale(
             db,
@@ -428,12 +432,18 @@ async def deliver_pending() -> dict[str, int]:
         log.warning(f'Webhook 投递：{stale} 行停在「发送中」过久，已改回失败重试')
     last_id = 0
     batch = max(1, settings.OPEN_WEBHOOK_DELIVERY_BATCH)
-    while True:
+    budget_reached = False
+    while not budget_reached:
+        if time.monotonic() >= deadline:
+            break
         async with async_db_session() as db:
             ids = await open_webhook_delivery_dao.due_ids(db, after_id=last_id, limit=batch, now=timezone.now())
         if not ids:
             break
         for pk in ids:
+            if time.monotonic() >= deadline:
+                budget_reached = True
+                break
             try:
                 status = await deliver_one(pk)
             except Exception as e:
