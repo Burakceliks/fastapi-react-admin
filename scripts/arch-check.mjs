@@ -866,9 +866,12 @@ for (const [file, source] of [
 //   `toLocaleTimeString`、`getTimezoneOffset`。`packages/ui` 不管：那里的 Date 是「墙上时间的盒子」，读本地字段是对的、
 //   「现在」由 `wall-clock.ts` 装进盒子。纯日历算术用 UTC 字段（`getUTCDay()`），不受管
 //
-// 刻意的用法在同一行或上一行写 `tz-ok: <理由>` 放行。测试文件不扫（要造固定时刻）。
+// 刻意的用法在同一行、或上面紧挨着的一行注释里写 `tz-ok: <理由>` 放行。测试文件不扫（要造固定时刻）。
 const TZ_OK = /tz-ok:\s*\S/
-const LOCAL_NOW = /\bnew Date\(\s*\)(?!\s*\.\s*(?:toISOString|getTime|valueOf)\s*\()/g
+// 无参、或者拿 `Date.now()` 绕一圈的 `new Date(...)`；后面紧跟 `toISOString()` / `getTime()` 的是时刻，放行 ——
+// 但 `toISOString()` 再 `.slice` / `.substring` / `.split` 是在切 **UTC 的**日期（i18n 分册「`.slice(0, 10)` 当日期键」那条），不放行
+const LOCAL_NOW =
+  /\bnew Date\(\s*(?:Date\.now\(\s*\))?\s*\)(?!\s*\.\s*(?:toISOString\s*\(\s*\)(?!\s*\.\s*(?:slice|substring|substr|split)\b)|getTime\s*\(|valueOf\s*\())/g
 const LOCAL_FIELDS =
   /\.(?:(?:get|set)(?:FullYear|Month|Date|Day|Hours|Minutes|Seconds)|toLocaleDateString|toLocaleTimeString|getTimezoneOffset)\s*\(/g
 const TIME_DIRS = {
@@ -891,14 +894,16 @@ for (const [dir, patterns] of Object.entries(TIME_DIRS)) {
     lines.forEach((line, i) => {
       for (const re of patterns) {
         for (const m of line.matchAll(re)) {
-          if (TZ_OK.test(rawLines[i] ?? '') || TZ_OK.test(rawLines[i - 1] ?? '')) continue
+          // 放行只认同一行，或者上一行是**只有注释**的独立一行 —— 别的语句行尾的 tz-ok 不连带放过下一行
+          const prev = rawLines[i - 1] ?? ''
+          if (TZ_OK.test(rawLines[i] ?? '') || (TZ_OK.test(prev) && /^\s*(?:\/\/|\*|\/\*)/.test(prev))) continue
           const local = re === LOCAL_NOW
           add(
             'error',
             `${rel(file)}:${i + 1}`,
             local ? 'local-now' : 'local-date-fields',
             local
-              ? `无参的 new Date() —— 时刻用 Date.now()，「现在 / 今天」走显示时区的入口（wallClock / dateKey，ui 里是 wallNow / wallToday），见 #474`
+              ? `直接拿 new Date() 当「现在」（切 toISOString() 拿到的是 UTC 日期）—— 时刻用 Date.now()，「现在 / 今天」走显示时区的入口（wallClock / dateKey，ui 里是 wallNow / wallToday），见 #474`
               : `${m[0].slice(1, -1).trim()}() 读写的是浏览器 / 设备时区 —— 走 @admin/i18n 的 wallClock / dateKey / formatDate，日历算术用 UTC 字段，见 #474`,
           )
         }

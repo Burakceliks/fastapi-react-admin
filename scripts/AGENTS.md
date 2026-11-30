@@ -305,11 +305,12 @@ JSON 字符串里的 glob 当成了块注释开头：`"@/*"` 里那两个字符�
 
 ### 时间：「现在」要按显示时区取（`local-now` / `local-date-fields`，#474）
 
-前端源码里无参的 `new Date()`（`toISOString()` / `getTime()` 放行），以及 platform / web / mobile 里 Date 的本地字段
+前端源码里无参的 `new Date()` 和 `new Date(Date.now())`（后面紧跟 `toISOString()` / `getTime()` 的放行，但 `toISOString()` 再切片不放行 —— 切出来的是 UTC 日期），以及 platform / web / mobile 里 Date 的本地字段
 （`getHours()` 这一类、`toLocaleDateString` / `toLocaleTimeString`、`getTimezoneOffset`）都报错 —— 为什么、该用什么，
 见 [i18n 分册](../packages/i18n/AGENTS.md)「「现在 / 今天」只有两个入口」。`packages/ui` 只管前一条（那里的 Date 是墙上时间的盒子）。
-放行写 `tz-ok: <理由>`，测试文件不扫；扫到的文件少于 200 个报 `time-scanner-broken`（目录挪了时防假绿）。
+放行写 `tz-ok: <理由>`：同一行，或上面紧挨着的一行**只有注释**（别的语句行尾的标记不连带放过下一行，代码评审指出的）；测试文件不扫；扫到的文件少于 200 个报 `time-scanner-broken`（目录挪了时防假绿）。
 **实测证据**：首跑（修完 #474 那几处之后）还报 4 行、收拾完 0 处；注入 `new Date().getHours()` 报两条，`new Date().toISOString()` / `getUTCDay()` 不报。
+评审跟进注入 8 行：`new Date(Date.now()).getHours()`、`toISOString().slice(0, 10)`、上一行行尾带 tz-ok 的 `new Date()` 都报；`toISOString()` / `getTime()`、上面是独立 `// tz-ok:` 注释行的不报。
 
 ### 列表页那块不手写（`list-body-handwritten`）
 
