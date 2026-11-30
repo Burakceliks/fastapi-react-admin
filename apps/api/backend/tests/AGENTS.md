@@ -468,3 +468,16 @@ datetime 的**偏移丢掉**、按 `+00:00` 存进 `datetimeoffset`。实测：`
 **修法**：要连接级设置的一方用自己的引擎（`NullPool`，用完 `dispose()`），设置挂在 `connect` 事件上（`test_m2m_lock_contention.py: _impatient_session`）；
 测试里自己 `create_engine` 的那种（`test_scheduler_api.py` 的 `spy`）泄漏不出去，不用管。
 **实测证据**（2026-11-27，SQL Server 私有库）：池里先放 4 条连接，照原写法跑一遍，再同时取出 4 条查 `@@LOCK_TIMEOUT`：`[-1, -1, 3000, -1]`（#463 评审抓到的）。
+
+### 🔴 「被测请求提交了没有」别在 `Session` 类上监听 —— 进程里谁提交都会算进来
+
+**症状**：`plugin/dict/tests/test_dict_cache_after_commit.py` 在 CI 的 SQL Server job 上偶发红在「前提：第一次清发生在提交之前」，
+`assert ([True, True] and True is False)`；PR 改的是别的模块（通行密钥，run 46342385572），main 上同一条一直绿。
+**根因**：`event.listen(Session, 'after_commit', …)` 监听的是**所有**会话。应用里还有别的会话在后台提交 —— 操作日志消费者
+（`core/registrar.py` 启动时挂上，攒满 100 条或每 60 秒写一批）就是一个 —— 恰好落在被测请求的中途，就被当成「请求提交了」。
+跟方言本身无关（PostgreSQL 上同样能复现）；只在 SQL Server job 上撞到，大概是那个 job 跑得最慢（推断）。
+**修法**：只认被测写操作那个会话 —— 包一层 `decorator.run_after_commit`，记下它收到的 `db.sync_session`，提交事件里只认它
+（保存点释放也会派发 `after_commit`，再排除 `in_nested_transaction()`）。监听只包住被测的那一次写，造前置数据的请求不记进来。
+**实测证据**（2026-11-30）：原写法在请求前插一次无关会话的提交（`with Session() as s: s.commit()`），PostgreSQL 和 SQL Server 私有库上
+都稳定复现 CI 那句报错。修后 5 条在 SQL Server 上连跑 3 轮全绿；新加的回归用例在换回原写法时红、修后绿；撤掉装饰器的提交后清理，4 条红（原本要抓的回归照样抓得到）。
+⚠️ 操作日志消费者就是 CI 那一次的来源，这一点是推断（CI 日志里看不到是谁提交的）；机制本身是复现过的。
