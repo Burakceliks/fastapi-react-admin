@@ -313,3 +313,48 @@ export function dateKey(at: ServerTime): string | null {
   const p = partsInDisplayZone(ms)
   return `${p.year}-${p.month}-${p.day}`
 }
+
+/** 显示时区里的墙上时间读数（`month` 从 1 起） */
+export interface WallClock {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+}
+
+/**
+ * 某个时刻（默认现在）在**显示时区**里的年月日时分秒。
+ *
+ * 🔴 要「现在几点 / 今天几号」一律从这里取，不许 `new Date().getHours()` / `.getDate()` 这一类 ——
+ * 那读的是**浏览器 / 设备**时区。显示时区默认跟着浏览器走，开发机和绝大多数用户两者相同，错的写法算出来也对；
+ * 只有把个人中心的时区设得和设备不同才露馅（#404、#332、#474 是同一个错在三处各修一次）。
+ * `pnpm arch:check` 的 `local-now` / `local-date-fields` 拦这两种写法。
+ * 日历 / 选择器在 `packages/ui` 里有自己的一份（`lib/wall-clock.ts`，那个包对 workspace 零依赖）。
+ */
+export function wallClock(at: ServerTime = Date.now()): WallClock | null {
+  const ms = toEpochMs(at)
+  if (ms === null) return null
+  const p = partsInDisplayZone(ms)
+  return {
+    year: Number(p.year),
+    month: Number(p.month),
+    day: Number(p.day),
+    // 个别引擎在 h23 下仍把午夜写成 24
+    hour: Number(p.hour) % 24,
+    minute: Number(p.minute),
+    second: Number(p.second),
+  }
+}
+
+/**
+ * 两个时刻在显示时区里隔了几个自然日：`to` 比 `from` 晚几天，同一天是 0。分「今天 / 昨天 / 本周」这类组用。
+ * 按自然日算，不是按 24 小时算 —— 昨晚 23 点到今早 1 点是 1 天。
+ */
+export function calendarDaysBetween(from: ServerTime, to: ServerTime): number | null {
+  const a = wallClock(from)
+  const b = wallClock(to)
+  if (!a || !b) return null
+  return Math.round((Date.UTC(b.year, b.month - 1, b.day) - Date.UTC(a.year, a.month - 1, a.day)) / 86_400_000)
+}

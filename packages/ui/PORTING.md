@@ -13,7 +13,7 @@
 ```
 packages/ui/src/
 ├─ components/     45 个组件（含 4 个目录形态的复杂组件）
-├─ lib/            utils.ts（cn）· i18n.ts（翻译入口）
+├─ lib/            utils.ts（cn）· i18n.ts（翻译入口）· wall-clock.ts（显示时区里的「现在」）
 ├─ hooks/          use-mobile.ts
 └─ styles/
    └─ globals.css  🔴 必须一起拿走，见第三节
@@ -149,6 +149,7 @@ export function useT(): TFn { return __fallbackT }   // 只留兜底
 |---|---|---|
 | `rich-text` | `images` prop（上传 / 删除 / 取 URL） | 图片相关的工具栏按钮整块隐藏，其余功能正常 |
 | `file-viewer` | `buffer`（带鉴权取回的字节） | 没字节就没东西可渲染。**不要改成传 url** —— renderer 自己发的请求带不上 Authorization 头，拿回来的是 401 的 JSON |
+| 日历 / 日期 / 时间选择器 | `setDateTimePickerTimeZone(tz)`（`lib/wall-clock.ts`，从 `datetime-picker` 也能 import） | 「今天 / 此刻 / 本月」和快捷区间按**浏览器**时区算。你的系统要是让用户选显示时区（值也按那个时区解释），不接这一句就是定时、到期这类时间差出几个小时，不报错（#474） |
 
 ## 六、验一遍搬得对不对
 

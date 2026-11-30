@@ -12,6 +12,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react'
 
+import { wallClock } from '@admin/i18n'
 import { Button } from '@admin/ui/components/button'
 import { Calendar } from '@admin/ui/components/calendar'
 import { Checkbox } from '@admin/ui/components/checkbox'
@@ -50,6 +51,9 @@ import { Toggle } from '@admin/ui/components/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@admin/ui/components/toggle-group'
 
 import { b, jsx, lines, n, preview, s, type Demo } from '../kit'
+
+/** 显示时区里的今年（日历的「去年 1 月 ~ 明年 12 月」按它算，见 #474） */
+const thisYear = () => wallClock()?.year ?? 2026
 
 /** 图标既要能渲染，也要能出现在代码里，所以组件和名字得成对存着 */
 const ICONS = {
@@ -331,8 +335,8 @@ export const FORM_DEMOS: Demo[] = [
     render: (v) => (
       <Calendar
         mode={s(v, 'mode') as 'single'}
-        startMonth={b(v, 'bounded') ? new Date(new Date().getFullYear() - 1, 0, 1) : undefined}
-        endMonth={b(v, 'bounded') ? new Date(new Date().getFullYear() + 1, 11, 1) : undefined}
+        startMonth={b(v, 'bounded') ? new Date(thisYear() - 1, 0, 1) : undefined}
+        endMonth={b(v, 'bounded') ? new Date(thisYear() + 1, 11, 1) : undefined}
         showOutsideDays={b(v, 'showOutsideDays')}
         numberOfMonths={n(v, 'numberOfMonths')}
         className="rounded-lg border border-border"

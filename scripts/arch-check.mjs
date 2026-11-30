@@ -854,6 +854,61 @@ for (const [file, source] of [
   }
 }
 
+// ── 时间：「现在 / 今天」要按显示时区取（#474） ─────────────────────────
+//
+// 显示时区（个人中心设的，`sys_user.timezone`）可以和浏览器 / 设备时区不同。`new Date().getHours()` 这一类读的是后者，
+// 而界面上的值、筛选、换算都按前者 —— 两者一样时（开发机、CI、绝大多数用户）错的写法算出来也对，
+// 只在「设了和设备不同的时区」的人那里露馅。#404 / #332 / #474 是同一个错在三处各修一次，每次只修了报上来的那一处。
+//
+// - `local-now`：无参的 `new Date()`。要一个时刻用 `Date.now()`（`new Date().toISOString()` / `.getTime()` 放行，它们就是时刻）；
+//   要墙上时间走 `@admin/i18n` 的 `wallClock` / `dateKey` / `calendarDaysBetween`，`packages/ui` 里走 `lib/wall-clock.ts`
+// - `local-date-fields`（platform / web / mobile）：读写 Date 的本地字段（`getHours()` 这一类）、`toLocaleDateString` /
+//   `toLocaleTimeString`、`getTimezoneOffset`。`packages/ui` 不管：那里的 Date 是「墙上时间的盒子」，读本地字段是对的、
+//   「现在」由 `wall-clock.ts` 装进盒子。纯日历算术用 UTC 字段（`getUTCDay()`），不受管
+//
+// 刻意的用法在同一行或上一行写 `tz-ok: <理由>` 放行。测试文件不扫（要造固定时刻）。
+const TZ_OK = /tz-ok:\s*\S/
+const LOCAL_NOW = /\bnew Date\(\s*\)(?!\s*\.\s*(?:toISOString|getTime|valueOf)\s*\()/g
+const LOCAL_FIELDS =
+  /\.(?:(?:get|set)(?:FullYear|Month|Date|Day|Hours|Minutes|Seconds)|toLocaleDateString|toLocaleTimeString|getTimezoneOffset)\s*\(/g
+const TIME_DIRS = {
+  'packages/ui/src': [LOCAL_NOW],
+  'packages/i18n/src': [LOCAL_NOW],
+  'packages/api/src': [LOCAL_NOW],
+  'packages/platform/src': [LOCAL_NOW, LOCAL_FIELDS],
+  'apps/web/src': [LOCAL_NOW, LOCAL_FIELDS],
+  'apps/mobile/src': [LOCAL_NOW, LOCAL_FIELDS],
+}
+let timeFilesScanned = 0
+for (const [dir, patterns] of Object.entries(TIME_DIRS)) {
+  for (const file of tsFiles(dir)) {
+    if (/\.test\.tsx?$/.test(file)) continue
+    timeFilesScanned += 1
+    const raw = fs.readFileSync(file, 'utf8')
+    const rawLines = raw.split('\n')
+    // 剥注释保留换行（`stripComments` 的约定），行号和原文对得上；放行标记在注释里，所以回原文找
+    const lines = stripComments(raw).split('\n')
+    lines.forEach((line, i) => {
+      for (const re of patterns) {
+        for (const m of line.matchAll(re)) {
+          if (TZ_OK.test(rawLines[i] ?? '') || TZ_OK.test(rawLines[i - 1] ?? '')) continue
+          const local = re === LOCAL_NOW
+          add(
+            'error',
+            `${rel(file)}:${i + 1}`,
+            local ? 'local-now' : 'local-date-fields',
+            local
+              ? `无参的 new Date() —— 时刻用 Date.now()，「现在 / 今天」走显示时区的入口（wallClock / dateKey，ui 里是 wallNow / wallToday），见 #474`
+              : `${m[0].slice(1, -1).trim()}() 读写的是浏览器 / 设备时区 —— 走 @admin/i18n 的 wallClock / dateKey / formatDate，日历算术用 UTC 字段，见 #474`,
+          )
+        }
+      }
+    })
+  }
+}
+// 目录挪走了还报「没问题」就是假绿
+if (timeFilesScanned < 200) add('error', 'scripts/arch-check.mjs', 'time-scanner-broken', `时间规则只扫到 ${timeFilesScanned} 个文件，目录可能挪了`)
+
 // ── 输出 ──────────────────────────────────────────────────────────────
 const errors = problems.filter((p) => p.level === 'error')
 const warns = problems.filter((p) => p.level === 'warn')
@@ -869,7 +924,7 @@ for (const [where, ps] of byWhere) {
 }
 
 console.log(
-  `\n依赖箭头 ${PACKAGES.length} 个包 · 多页签三条纪律 · 页面外壳三条 · 功能引导两条 · 组件孤儿 · registry · 品牌版本 · E2E 断言 · 镜像清单 · 错误 ${errors.length} · 警告 ${warns.length}`,
+  `\n依赖箭头 ${PACKAGES.length} 个包 · 多页签三条纪律 · 页面外壳三条 · 功能引导两条 · 组件孤儿 · registry · 品牌版本 · E2E 断言 · 镜像清单 · 时间 · 错误 ${errors.length} · 警告 ${warns.length}`,
 )
 if (!problems.length) console.log('[ok] 没有漂')
 process.exit(errors.length ? 1 : 0)

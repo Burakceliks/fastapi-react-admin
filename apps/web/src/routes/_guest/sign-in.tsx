@@ -27,6 +27,7 @@ import {
   type MfaChallenge,
   type SessionEndReason,
 } from "@admin/platform/auth/session"
+import { wallClock } from "@admin/i18n"
 import { Alert } from "@admin/ui/components/alert"
 import { Button } from "@admin/ui/components/button"
 import { Checkbox } from "@admin/ui/components/checkbox"
@@ -592,7 +593,7 @@ function SignInPage() {
           <div className="flex items-center justify-between gap-3 pt-3.5 pb-1 font-mono text-2xs tracking-[0.18em] text-muted-foreground">
             <span>{BRAND.wordmark}</span>
             <span>
-              © {new Date().getFullYear()} · {BRAND.version}
+              © {wallClock()?.year} · {BRAND.version}
             </span>
           </div>
         </footer>

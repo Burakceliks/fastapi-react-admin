@@ -382,3 +382,90 @@ test.describe("时间选择 · TimePicker", () => {
     expect(await valueOf(tab)).toBe("14:05:00")
   })
 })
+
+/**
+ * 🔴 「此刻 / 今天」按**显示时区**取，不按浏览器时区（#474）。
+ *
+ * 浏览器放在 +14（基里巴斯），账号的显示时区放在 -11（帕果帕果），两地都没有夏令时：差 25 小时，日期永远不在同一天 ——
+ * 读浏览器本地字段的写法一天里什么时候跑都会红，不会因为「这会儿两边恰好同一天」漏过去。
+ * 显示时区只在这几条里改（拦 `/me` 的响应），不碰库里 admin 的设置。
+ */
+test.describe("此刻 / 今天按显示时区，不按浏览器时区（#474）", () => {
+  test.use({ timezoneId: "Pacific/Kiritimati" })
+  const DISPLAY = "Pacific/Pago_Pago"
+  const DISPLAY_OFFSET = "-11:00"
+
+  test.beforeEach(async ({ authedPage: page }) => {
+    await page.route("**/api/v1/sys/users/me", async (route) => {
+      const response = await route.fetch()
+      const body = await response.json()
+      await route.fulfill({ response, json: { ...body, data: { ...body.data, timezone: DISPLAY } } })
+    })
+  })
+
+  /** 显示时区里此刻的年月日 / 时分秒（测试进程算，和浏览器无关） */
+  const wallInDisplay = (at = Date.now()) => {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: DISPLAY,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+        .formatToParts(at)
+        .map((x) => [x.type, x.value])
+    )
+    return { date: `${p.year}-${p.month}-${p.day}`, day: Number(p.day), minutes: Number(p.hour) * 60 + Number(p.minute) }
+  }
+
+  test("带时间的「此刻」：草稿是显示时区的现在", async ({ authedPage: page }) => {
+    const tab = await openDemo(page, "datetime-picker")
+    await pick(tab, "mode", "单值")
+    await toggle(tab, "withTime", true)
+    const input = tab.getByTestId("dt-demo")
+    await input.click()
+    await page.getByTestId("dt-demo-panel").getByTestId("dt-demo-now").click()
+    await expect(input).toHaveValue(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    const draft = await input.inputValue()
+    // 按显示时区把草稿换回时刻，和现在差不到两分钟；读浏览器钟点的话差 25 小时
+    const drift = Math.abs(Date.parse(`${draft.replace(" ", "T")}${DISPLAY_OFFSET}`) - Date.now())
+    expect(drift, `草稿 ${draft} 不是 ${DISPLAY} 的现在`).toBeLessThan(120_000)
+  })
+
+  test("不带时间的「今天」：值是显示时区的今天", async ({ authedPage: page }) => {
+    const tab = await openDemo(page, "datetime-picker")
+    await pick(tab, "mode", "单值")
+    await toggle(tab, "withTime", false)
+    const before = wallInDisplay().date
+    await tab.getByTestId("dt-demo").click()
+    await page.getByTestId("dt-demo-now").click()
+    // 点的那一刻恰好跨过显示时区的午夜时，前后两个答案都算对
+    expect([before, wallInDisplay().date]).toContain(await valueOf(tab))
+  })
+
+  test("日历上标成「今天」的那一格是显示时区的今天", async ({ authedPage: page }) => {
+    const tab = await openDemo(page, "calendar")
+    const today = tab.locator('[data-slot="calendar"] [data-today]')
+    await expect(today).toHaveCount(1)
+    const before = wallInDisplay().day
+    const text = Number((await today.textContent())?.trim())
+    expect([before, wallInDisplay().day]).toContain(text)
+  })
+
+  test("时间选择器的「此刻」：显示时区的钟点", async ({ authedPage: page }) => {
+    const tab = await openDemo(page, "datetime-picker")
+    await pick(tab, "mode", "时间")
+    const input = tab.getByTestId("dt-demo")
+    await input.click()
+    await page.getByTestId("dt-demo-panel").getByTestId("dt-demo-now").click()
+    await expect(input).toHaveValue(/^\d{2}:\d{2}(:\d{2})?$/)
+    const [h, m] = (await input.inputValue()).split(":").map(Number)
+    const diff = Math.abs(h! * 60 + m! - wallInDisplay().minutes)
+    // 两地差 25 小时 = 钟点差 1 小时；容许两分钟的误差（跨午夜按圈算）
+    expect(Math.min(diff, 1440 - diff)).toBeLessThanOrEqual(2)
+  })
+})

@@ -6,6 +6,8 @@
  * 双月区间点右边那个月份标签之后左右错位，界面照样渲染得出来。
  */
 
+import { wallToday } from "../lib/wall-clock"
+
 /** 年 / 月面板里的一格 */
 export interface PanelCell {
   /** 年面板是年份，月面板是 0–11 */
@@ -110,7 +112,8 @@ export function initialMonth(opts: { defaultMonth?: Date; selected?: unknown; to
         : s && typeof s === "object"
           ? ((s as { from?: Date; to?: Date }).from ?? (s as { to?: Date }).to)
           : undefined
-  return startOfMonth(first instanceof Date && !Number.isNaN(first.getTime()) ? first : (opts.today ?? new Date()))
+  // 没有值时停在「今天」那个月 —— 显示时区的今天，不是浏览器的（#474）
+  return startOfMonth(first instanceof Date && !Number.isNaN(first.getTime()) ? first : (opts.today ?? wallToday()))
 }
 
 /**

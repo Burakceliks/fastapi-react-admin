@@ -36,6 +36,7 @@ const REGISTRY_PATH = path.join(UI, 'registry.json')
 const EXTRA = [
   { name: 'utils', type: 'registry:lib', files: ['src/lib/utils.ts'] },
   { name: 'i18n', type: 'registry:lib', files: ['src/lib/i18n.ts'] },
+  { name: 'wall-clock', type: 'registry:lib', files: ['src/lib/wall-clock.ts'] },
   { name: 'use-mobile', type: 'registry:hook', files: ['src/hooks/use-mobile.ts'] },
 ]
 

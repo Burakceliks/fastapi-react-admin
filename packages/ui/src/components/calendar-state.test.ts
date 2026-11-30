@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { setDateTimePickerTimeZone } from "../lib/wall-clock"
 import {
   canShift,
   clampFirstMonth,
@@ -107,6 +109,28 @@ describe("initialMonth", () => {
   it("没有值、或值是 Invalid Date 时回落今天", () => {
     expect(ym(initialMonth({ today }))).toBe("2026-11")
     expect(ym(initialMonth({ selected: new Date("nope"), today }))).toBe("2026-11")
+  })
+
+  describe("调用方没给 today 时，「今天」按显示时区取（#474）", () => {
+    // 2026-11-30T20:00Z：北京已经是 12 月 1 日凌晨，洛杉矶还是 11 月 30 日中午 —— 读进程本地字段的话，两组至少错一组
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(Date.UTC(2026, 10, 30, 20, 0, 0))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      setDateTimePickerTimeZone(null)
+    })
+
+    it("北京", () => {
+      setDateTimePickerTimeZone("Asia/Shanghai")
+      expect(ym(initialMonth({}))).toBe("2026-12")
+    })
+
+    it("洛杉矶", () => {
+      setDateTimePickerTimeZone("America/Los_Angeles")
+      expect(ym(initialMonth({}))).toBe("2026-11")
+    })
   })
 })
 

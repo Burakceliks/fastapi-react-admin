@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { formatDateTime, setDisplayTimeZone } from '@admin/i18n'
+import { calendarDaysBetween, formatDateTime, setDisplayTimeZone, wallClock } from '@admin/i18n'
 
 import { toWallTime, wallTimeToIso } from './wall-time'
 
@@ -47,5 +47,44 @@ describe('wallTimeToIso / toWallTime', () => {
     expect(wallTimeToIso('2026-11-01')).toBeNull()
     expect(toWallTime(null)).toBeUndefined()
     expect(toWallTime('')).toBeUndefined()
+  })
+})
+
+/** `@admin/i18n` 的「现在」入口（#474）：期望值按显示时区写死，和测试进程在哪个时区无关 */
+describe('wallClock / calendarDaysBetween', () => {
+  // 北京 2026-11-30 09:56:11 = UTC 01:56:11 = 洛杉矶 11-29 17:56:11
+  const AT = Date.UTC(2026, 10, 30, 1, 56, 11)
+
+  it('按显示时区读出年月日时分秒（月份从 1 起）', () => {
+    setDisplayTimeZone('Asia/Shanghai')
+    expect(wallClock(AT)).toEqual({ year: 2026, month: 11, day: 30, hour: 9, minute: 56, second: 11 })
+    setDisplayTimeZone('America/Los_Angeles')
+    expect(wallClock(AT)).toEqual({ year: 2026, month: 11, day: 29, hour: 17, minute: 56, second: 11 })
+  })
+
+  it('认接口下发的 ISO 串；解析不出来给 null', () => {
+    setDisplayTimeZone('UTC')
+    expect(wallClock('2026-11-30T09:56:11+08:00')).toEqual({ year: 2026, month: 11, day: 30, hour: 1, minute: 56, second: 11 })
+    expect(wallClock('不是时间')).toBeNull()
+  })
+
+  it('午夜读成 0 点', () => {
+    setDisplayTimeZone('Asia/Shanghai')
+    expect(wallClock(Date.UTC(2026, 10, 29, 16, 0, 0))?.hour).toBe(0)
+  })
+
+  it('隔几个自然日按显示时区算：同两个时刻，北京同一天、UTC 差一天', () => {
+    const conv = '2026-11-30T01:00:00+08:00'
+    const now = Date.UTC(2026, 10, 30, 1, 30)
+    setDisplayTimeZone('Asia/Shanghai')
+    expect(calendarDaysBetween(conv, now)).toBe(0)
+    setDisplayTimeZone('UTC')
+    expect(calendarDaysBetween(conv, now)).toBe(1)
+    expect(calendarDaysBetween('不是时间', now)).toBeNull()
+  })
+
+  it('跨夏令时也按日历算（纽约 2026-03-08 少一小时，仍是 1 天）', () => {
+    setDisplayTimeZone('America/New_York')
+    expect(calendarDaysBetween('2026-03-07T12:00:00-05:00', '2026-03-08T12:00:00-04:00')).toBe(1)
   })
 })

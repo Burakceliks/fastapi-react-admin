@@ -23,6 +23,7 @@ import {
   type TimeSteps,
 } from "@admin/ui/components/time-picker"
 import { cn } from "@admin/ui/lib/utils"
+import { wallNow, wallToday } from "@admin/ui/lib/wall-clock"
 import {
   formatPeriod,
   p2,
@@ -113,11 +114,11 @@ const heights = { sm: "h-8", default: "h-9" } as const
 /** 时间列的步长 / 禁用项，原样交给 `TimeColumns` */
 export type TimeOptions = TimeSteps & TimeDisabled
 
-/** 「此刻」：对齐到步长，不然三列里没有一格是选中的 */
-const nowTime = (o: TimeOptions = {}) => {
-  const n = new Date()
-  return joinTime(snapTime([n.getHours(), n.getMinutes(), n.getSeconds()], o))
-}
+/**
+ * 「此刻」：对齐到步长，不然三列里没有一格是选中的。
+ * `n` 一律来自 `wallNow()`（显示时区的墙上时间）—— 值串按显示时区解释，拿浏览器的钟点会差出两个时区之间的小时数（#474）
+ */
+const nowTime = (n: Date, o: TimeOptions = {}) => joinTime(snapTime([n.getHours(), n.getMinutes(), n.getSeconds()], o))
 
 /* ------------------------------------------------------------------ 单值 */
 
@@ -248,7 +249,7 @@ export function DateTimeValuePicker({
                 value={draft ? draftTime : undefined}
                 className="absolute inset-x-0 top-14 bottom-0 h-auto"
                 data-testid={testId && `${testId}-time`}
-                onChange={(time) => putDraft(stampValue(draftDate ?? new Date(), { withTime: true, time }))}
+                onChange={(time) => putDraft(stampValue(draftDate ?? wallToday(), { withTime: true, time }))}
                 {...timeOptions}
               />
             </div>
@@ -271,9 +272,9 @@ export function DateTimeValuePicker({
           className="h-7 px-2"
           data-testid={testId && `${testId}-now`}
           onClick={() => {
-            const now = new Date()
+            const now = wallNow()
             if (!hasTime) return commit(formatPeriod(now, picker))
-            const v = `${toDateStr(now)} ${nowTime(timeOptions)}`
+            const v = `${toDateStr(now)} ${nowTime(now, timeOptions)}`
             if (timeOff(v)) return
             putDraft(v)
             setMonth(now)
@@ -357,8 +358,8 @@ export function DateTimeRangePicker({
       pending: false,
       startTime: timePart(start, false),
       endTime: timePart(end, true),
-      startText: start ? toDateStr(parseDateStr(start) ?? new Date()) : "",
-      endText: end ? toDateStr(parseDateStr(end) ?? new Date()) : "",
+      startText: start ? toDateStr(parseDateStr(start) ?? wallToday()) : "",
+      endText: end ? toDateStr(parseDateStr(end) ?? wallToday()) : "",
     }
   }
   const [s, setS] = React.useState<RangeState>(fromValue)
@@ -660,7 +661,7 @@ function shortStamp(v: string | undefined): string {
   if (!v) return ""
   const d = parseDateStr(v)
   if (!d) return v
-  const sameYear = d.getFullYear() === new Date().getFullYear()
+  const sameYear = d.getFullYear() === wallToday().getFullYear()
   const day = sameYear ? `${p2(d.getMonth() + 1)}-${p2(d.getDate())}` : toDateStr(d)
   const time = timePart(v, false)
   // 整天边界（含 `withTime=false` 时根本没有时间段）不显示时间
