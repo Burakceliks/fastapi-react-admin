@@ -400,6 +400,23 @@ STAFF 这类「开了过滤、没有规则」的人连自己都查不到（同�
 
 **没验过**：真实平台认证器（Windows Hello / Touch ID / 安卓）· 手机扫码的跨设备（hybrid）流程 · Safari / Firefox · 桌面端和手机 App（入口隐藏：桌面端渲染层在 `app://local` 上，RP ID 对不上 —— 按规范推出，没实测）。
 
+### 🔴 合进来之后扫出来的四条（#470）
+
+| 症状 | 根因 | 修法 |
+|---|---|---|
+| 第三方登录建的号（没有密码）建号满 `USER_PASSWORD_EXPIRY_DAYS`（默认 365）后，通行密钥登录一律「密码已过期，请修改密码」；第三方登录照样能进。手机验证码登录同样（#171 起就有，通行密钥照抄了那一行） | 过期检查按 `last_password_changed_time` 算，而那一列在第三方建号时取 `default_factory` = 建号时刻 | `check_password_expiry_status(db, user)` **收用户、不收时间**，没有密码直接返回 None。❌ 别靠把那一列置空：函数里 `not password_changed_time` 那一支把空值当**已过期** |
+| 断言的 `response` 是字符串 / 数组、而 rawId 命中库里一把真钥匙时：500，不计 IP 失败、不写登录日志；查无那把钥匙时却是 403 | 取 userHandle 的 `.get` 抛 AttributeError，不是业务异常，`passkey_login` 的两个 except 都接不住 | `_assertion_parts` 在**查库之前**校验形状，不对就「通行密钥无效」 |
+| 添加时浏览器弹窗点了取消，再点「添加」（框里还是那个码）必报「动态码不对」；用恢复码的每试一次白烧一个，剩余数还不刷新 | 再确认（`POST /me/passkeys/options`）成功即提交：时间片记下、恢复码标已用 —— 而浏览器那一步还没开始 | 前端把这份挑战留到用掉或过期（`pages/profile/passkey-confirmation.ts`），重试直接拿它；交到服务端那一次失败才丢（注册接口一进来就 `GETDEL`）。取完挑战就清空密码 / 动态码框、作废二次验证状态 |
+| 密码状态 / 二次验证状态取数失败时，「当前密码」「动态码」框直接不画，表单照样能交，后端回「当前密码不对」而界面上没地方填（硬纪律 9） | 按 `data?.has_password` / `data?.enabled` 条件渲染，没读 `.error`；`passwordStatusQuery` 还是 `retry:false` | 两条查询任一失败显示 `QueryError` + 重试、禁止提交；还在取时也禁止提交 |
+
+⚠️ 第三条没改后端「取挑战时就消费码」：把消费挪到注册那一步，TOTP 码可能在用户磨蹭弹窗时过了窗口，注册时再验会失败（按 RFC 6238 的窗口推的，没实测）；留挑战不放宽任何校验。
+
+**实测证据**（2026-11-30，PostgreSQL 私有库 + 一次性 Redis）：`test_passkey.py` 新增 4 条，连同认证 / 手机登录 / 二次验证共 77 条全绿。
+变异：去掉「没有密码直接返回」→ `[no-password-200]` 红（`{'code': 403, 'msg': '密码已过期，请修改密码后重新登录'}`），有密码的对照组照绿；
+去掉形状校验 → `[string]` `[array]` 两条红。`tests/test_password_expiry.py` 3 条直接测函数（手机验证码登录的夹具是 admin，不好清它的密码，靠这条守），去掉那一行时两条无密码用例红。
+前端 `passkey-confirmation.test.ts` 8 条（留多久 · 交给浏览器的 `timeout` 是剩余时长 · 浏览器的错留、`ApiError` 丢，网络错误也是 `ApiError`）。
+**没验过**：浏览器里「取消 → 再点添加」和「状态取数失败显示错误块」这两段交互（通行密钥不在 E2E 套件里，见上）。
+
 ## 🔴 SQL Server：删用户 × 用户导入提交互相死锁（1205），删两个不同的人也会（#455）
 
 **症状**：SQL Server（RCSI 关着）上并发删用户、导入用户提交，其中一个 500：`(1205) … chosen as the deadlock victim`，

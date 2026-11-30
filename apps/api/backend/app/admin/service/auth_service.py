@@ -127,9 +127,7 @@ class AuthService:
         if lock_reason is not None:
             raise errors.AuthorizationError(msg=lock_reason)
 
-        days_remaining = await password_security_service.check_password_expiry_status(
-            db, user.last_password_changed_time
-        )
+        days_remaining = await password_security_service.check_password_expiry_status(db, user)
         # 🔴 失败计数**不在这里清零**（#181）：开了二次验证的账号，密码对了只算过了一半。
         # 这里清零的话，有密码的人每登一次能试 5 次动态码、登完又清零 —— 等于无限试。
         # 调用方在真正放行时调 mark_login_success
@@ -504,9 +502,7 @@ class AuthService:
             # 码对了 —— 到这里才可以如实告知状态
             if lock_reason is not None:
                 raise errors.AuthorizationError(msg=lock_reason)
-            days_remaining = await password_security_service.check_password_expiry_status(
-                db, user.last_password_changed_time
-            )
+            days_remaining = await password_security_service.check_password_expiry_status(db, user)
             challenge = await mfa_gate(db, user, client=obj.client, extra={'days': days_remaining})
             if challenge is not None:
                 return challenge
@@ -588,9 +584,7 @@ class AuthService:
             lock_reason = await password_security_service.peek_lock_reason(user.id, user.status)
             if lock_reason is not None:
                 raise errors.AuthorizationError(msg=lock_reason)
-            days_remaining = await password_security_service.check_password_expiry_status(
-                db, user.last_password_changed_time
-            )
+            days_remaining = await password_security_service.check_password_expiry_status(db, user)
             passkey_service.record_use(passkey, new_sign_count)
             await self.mark_login_success(user.id)
             access_token_data = await self._open_session(

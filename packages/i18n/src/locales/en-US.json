@@ -1305,6 +1305,7 @@
   "已清除": "Cleared",
   "已生成到草稿：检查之后再保存或发布": "Generated into the draft: review it before saving or publishing",
   "已用空间": "Space used",
+  "已确认是你本人，直接点「添加通行密钥」继续，不用再输一遍。": "Confirmed. Click \"Add a passkey\" to continue — no need to enter it again.",
   "已确认阅读": "Marked as read",
   "已禁用 —— 密码错多少次都不锁账号": "Disabled — no number of wrong passwords locks the account",
   "已移到回收站（{{n}} 个文件）": "Moved to recycle bin ({{n}} files)",
