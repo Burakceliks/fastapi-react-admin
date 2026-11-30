@@ -252,3 +252,15 @@ SQL Server 上新表不是 IDENTITY；autogenerate 和迁移后的库比对没�
 **实测证据**：`tests/test_notification.py` 的 `test_delete_broadcast_or_others_is_404_and_untouched`（广播和别人的 → 404、库里 `deleted` 仍是 0）、
 `test_delete_own_targeted_leaves_others_copy`（同一次发给我和 test 账号，我删了之后 test 那一行 `deleted == 0`），
 `test_batch_delete_skips_what_is_not_mine`（三条里混一条广播 → 返回 2）。
+
+## 🔴 拿「一个人 / 一条公告的全部行」去做 IN，要分批（SQL Server，#472）
+
+**症状**：SQL Server 上，一个人的已读通知攒过两千多条后，消息中心「清空已读」每次都 500；未读攒过两千多条后「全部已读」500、红点清不掉。
+撤回一条发给大部门的定向公告、手动发给两千多人，同一个形状。PostgreSQL（上限 32767）和 MySQL（没有上限）碰不到。
+**根因**：`delete_read` / `mark_all_read` 先取这个人的**全部**通知 ID（没有上限，`sys_notification` 也没有保留期清理），再原样塞进
+`IN (…)`。SQL Server 一条请求最多 2100 个参数（实测 2097 个正常、2098 个起报 42000，再多是 07002 `COUNT field incorrect`）。
+**修法**：`crud_notification.py` 里凡是拿一批 ID 做 IN 的（`get_read_map` · `get_own_ids` · `get_explicit_ack_ids` · `delete_reads` ·
+逻辑删除 `_soft_delete`）按 `IN_BATCH = 500`（`enums.py`，各处共用这一个数）分批（`itertools.batched`，和 `common/data_change/capture.py` 同一个数）；
+`crud_channel.get_for_users`、`routing.resolve` 取收件人、`audience.py` 解析公告受众（点名的人 · 部门树展开后的部门）同样分批。⚠️ 测试的清理夹具也要分批 / 用子查询，否则造了两千条的那条用例里清理自己先炸。
+**实测证据**（2026-11-30，SQL Server 私有库）：`tests/test_notification.py` 新增一条（造 2300 条点名给 admin 的未读 → 全部已读 → 清空已读），
+把批量调到 100000（等于不分批）→ 红在「全部已读」的 `07002 COUNT field incorrect`；修后本目录 131 条全绿。这条只有在 SQL Server 上才会红（CI 的 `pytest · SQL Server` job）。

@@ -107,9 +107,9 @@ class DataScopeService:
             raise errors.NotFoundError(msg=t('error.data_scope.not_found'))
         if data_scope.name != obj.name and await data_scope_dao.get_by_name(db, obj.name):
             raise errors.ConflictError(msg=t('error.data_scope.already_exists'))
-        count = await data_scope_dao.update(db, pk, obj)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_data_scope_id(db, background_tasks, [pk])
-        return count
+        return await data_scope_dao.update(db, pk, obj)
 
     @staticmethod
     async def update_data_scope_rule(
@@ -131,9 +131,9 @@ class DataScopeService:
             rules = await data_rule_dao.get_all_by_ids(db, list(set(rule_ids.rules)))
             if {rule.id for rule in rules} != set(rule_ids.rules):
                 raise errors.NotFoundError(msg=t('error.data_rule.not_found'))
-        count = await data_scope_dao.update_rules(db, pk, rule_ids)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_data_scope_id(db, background_tasks, [pk])
-        return count
+        return await data_scope_dao.update_rules(db, pk, rule_ids)
 
     @staticmethod
     async def delete(*, db: AsyncSession, background_tasks: BackgroundTasks, obj: DeleteDataScopeParam) -> int:
@@ -145,9 +145,9 @@ class DataScopeService:
         :param obj: 范围 ID 列表
         :return:
         """
-        count = await data_scope_dao.delete(db, obj.pks)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_data_scope_id(db, background_tasks, obj.pks)
-        return count
+        return await data_scope_dao.delete(db, obj.pks)
 
 
 data_scope_service: DataScopeService = DataScopeService()

@@ -1,11 +1,13 @@
 from collections.abc import Sequence
 from datetime import datetime
+from itertools import batched
 
 from sqlalchemy import ColumnElement, Select, and_, case, delete, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.security.data_scope import DataScopedCRUD
 from backend.plugin.notification.audience import Viewer, audience_admits
+from backend.plugin.notification.enums import IN_BATCH
 from backend.plugin.notification.model import Notification, NotificationRead
 from backend.plugin.notification.schema.notification import CreateNotificationParam
 from backend.plugin.notification.sources import explicit_ack_clause
@@ -156,13 +158,14 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         :param pks: 通知 ID 列表
         :return:
         """
-        if not pks:
-            return {}
-        stmt = select(NotificationRead.notification_id, NotificationRead.read_time).where(
-            NotificationRead.user_id == user_id,
-            NotificationRead.notification_id.in_(pks),
-        )
-        return {row[0]: row[1] for row in (await db.execute(stmt)).all()}
+        out: dict[int, datetime] = {}
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
+            stmt = select(NotificationRead.notification_id, NotificationRead.read_time).where(
+                NotificationRead.user_id == user_id,
+                NotificationRead.notification_id.in_(batch),
+            )
+            out.update({row[0]: row[1] for row in (await db.execute(stmt)).all()})
+        return out
 
     async def count_unread(self, db: AsyncSession, viewer: Viewer) -> tuple[dict[int, int], int]:
         """
@@ -243,8 +246,10 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         needs_ack = explicit_ack_clause()
         if not pks or needs_ack is None:
             return set()
-        stmt = select(Notification.id).where(Notification.id.in_(list(pks)), needs_ack)
-        return set((await db.scalars(stmt)).all())
+        out: set[int] = set()
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
+            out.update((await db.scalars(select(Notification.id).where(Notification.id.in_(batch), needs_ack))).all())
+        return out
 
     async def get_unread_ids(self, db: AsyncSession, viewer: Viewer) -> list[int]:
         """
@@ -280,15 +285,15 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         :param read_only: 只要已读的（「清空已读」）
         :return:
         """
-        if pks is not None and not pks:
-            return []
         filters: list[ColumnElement[bool]] = [Notification.recipient_id == viewer.id, Notification.deleted == 0]
-        if pks is not None:
-            filters.append(Notification.id.in_(list(dict.fromkeys(pks))))
         if read_only:
             filters.append(~_unread(viewer))
-        stmt = select(Notification.id).where(*filters)
-        return list((await db.scalars(stmt)).all())
+        if pks is None:
+            return list((await db.scalars(select(Notification.id).where(*filters))).all())
+        out: list[int] = []
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
+            out.extend((await db.scalars(select(Notification.id).where(*filters, Notification.id.in_(batch)))).all())
+        return out
 
     async def delete_own(self, db: AsyncSession, pks: Sequence[int]) -> int:
         """
@@ -298,20 +303,26 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         :param pks: 通知 ID 列表
         :return: 删除的行数
         """
-        if not pks:
-            return 0
         await self.delete_reads(db, pks)
-        return await self.delete_model_by_column(
-            db,
-            allow_multiple=True,
-            logical_deletion=True,
-            deleted_flag_column='deleted',
-            deleted_flag_value=self.model.id,
-            deleted_at_column='deleted_time',
-            deleted_at_factory=timezone.now(),
-            id__in=list(pks),
-            deleted=0,
-        )
+        return await self._soft_delete(db, pks)
+
+    async def _soft_delete(self, db: AsyncSession, pks: Sequence[int]) -> int:
+        """按 ID 逻辑删除，IN 列表分批（见 `IN_BATCH`）"""
+        count = 0
+        deleted_at = timezone.now()
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
+            count += await self.delete_model_by_column(
+                db,
+                allow_multiple=True,
+                logical_deletion=True,
+                deleted_flag_column='deleted',
+                deleted_flag_value=self.model.id,
+                deleted_at_column='deleted_time',
+                deleted_at_factory=deleted_at,
+                id__in=list(batch),
+                deleted=0,
+            )
+        return count
 
     async def get_ids_by_sources(self, db: AsyncSession, sources: Sequence[str]) -> dict[str, int]:
         """
@@ -380,20 +391,8 @@ class CRUDNotification(DataScopedCRUD[Notification]):
                 )
             ).all()
         )
-        if not pks:
-            return 0
         await self.delete_reads(db, pks)
-        return await self.delete_model_by_column(
-            db,
-            allow_multiple=True,
-            logical_deletion=True,
-            deleted_flag_column='deleted',
-            deleted_flag_value=self.model.id,
-            deleted_at_column='deleted_time',
-            deleted_at_factory=timezone.now(),
-            id__in=pks,
-            deleted=0,
-        )
+        return await self._soft_delete(db, pks)
 
     async def delete_reads(self, db: AsyncSession, pks: Sequence[int]) -> int:
         """
@@ -403,10 +402,11 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         :param pks: 通知 ID 列表
         :return:
         """
-        if not pks:
-            return 0
-        result = await db.execute(delete(NotificationRead).where(NotificationRead.notification_id.in_(pks)))
-        return result.rowcount or 0
+        count = 0
+        for batch in batched(dict.fromkeys(pks), IN_BATCH):
+            result = await db.execute(delete(NotificationRead).where(NotificationRead.notification_id.in_(batch)))
+            count += result.rowcount or 0
+        return count
 
 
 notification_dao: CRUDNotification = CRUDNotification(Notification)

@@ -285,3 +285,15 @@ AI 工具的参数报错也走它。顺带：dev 下 422 文案回显的输入�
 
 ⚠️ 在线状态的 Lua 和会话那几段一样按前缀拼 key（`_PRESENCE_LEAVE` 从 `ARGV` 拼 sid key），假设 Redis 是单实例（见 [`security` 分册](security/AGENTS.md)「Lua 脚本按前缀拼 key」）。
 ⚠️ 滚动升级期间旧版本实例的在线页还读全站集合：新实例启动时把它删了，旧实例那几分钟里会把所有会话显示成离线 —— 只是显示，不影响登录态。
+
+## 🔴 `TimeZone` 带时区的值一律换算到应用时区，不能只在「偏移和现在不一样」时才换（MySQL，#472）
+
+**症状**：MySQL 部署、应用时区是 Europe/London，11 月（GMT，偏移 0）里定一条「7 月 1 日 09:00 发布」的公告 —— 08:00 就发了，回显也变成 08:00。
+默认的 Asia/Shanghai（没有夏令时）、PostgreSQL、SQL Server 都碰不到。
+**根因**：`model.py` 的 `process_bind_param` 原来只在 `value.utcoffset() != timezone.now().utcoffset()` 时换算 —— 比的是**现在**的偏移，
+不是这个值所在时刻的偏移。MySQL 的 `DATETIME(6)` 只存墙上时间（asyncmy 绑参数时丢掉偏移），读回来按应用时区补偏移。
+前端一律发 `…Z`：伦敦冬季偏移 0 == 0，夏令时区间里的 UTC 值不换算就按 UTC 墙上时间落库，读回来当成当地夏令时，早一小时。
+开放接口 / SDK 自带固定偏移的调用方在纽约等时区同样会碰到（偏 +1 小时）。
+**修法**：带时区的值一律 `timezone.from_datetime()`（= `astimezone(应用时区)`，对同一个时刻幂等），删掉那个捷径。naive 值那一支不动（见 `apps/api` 分册时区一节）。
+**实测证据**（2026-11-30）：`tests/test_timezone_dst.py` 新增两条（伦敦冬季写夏季 UTC 值 · 纽约夏季写固定 -04:00 的冬季时刻），按 MySQL 的语义去掉偏移做往返；
+把捷径加回去两条都红。没在真 MySQL 上跑（MySQL 不在 CI 里）。

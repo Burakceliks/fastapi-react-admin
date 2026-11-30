@@ -158,9 +158,9 @@ class RoleService:
         """
 
         await self.check_update(db=db, pk=pk, obj=obj)
-        count = await role_dao.update(db, pk, obj)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_role_id(db, background_tasks, [pk])
-        return count
+        return await role_dao.update(db, pk, obj)
 
     @staticmethod
     async def check_role_menu(*, db: AsyncSession, pk: int, menu_ids: UpdateRoleMenuParam) -> Role:
@@ -195,9 +195,9 @@ class RoleService:
         """
 
         await self.check_role_menu(db=db, pk=pk, menu_ids=menu_ids)
-        count = await role_dao.update_menus(db, pk, menu_ids)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_role_id(db, background_tasks, [pk])
-        return count
+        return await role_dao.update_menus(db, pk, menu_ids)
 
     @staticmethod
     async def add_users(
@@ -270,9 +270,9 @@ class RoleService:
             scopes = await data_scope_dao.get_all_by_ids(db, list(set(scope_ids.scopes)))
             if {scope.id for scope in scopes} != set(scope_ids.scopes):
                 raise errors.NotFoundError(msg=t('error.data_scope.not_found'))
-        count = await role_dao.update_scopes(db, pk, scope_ids)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_role_id(db, background_tasks, [pk])
-        return count
+        return await role_dao.update_scopes(db, pk, scope_ids)
 
     @staticmethod
     async def delete(*, db: AsyncSession, background_tasks: BackgroundTasks, obj: DeleteRoleParam) -> int:
@@ -285,9 +285,9 @@ class RoleService:
         :return:
         """
 
-        count = await role_dao.delete(db, obj.pks)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_role_id(db, background_tasks, obj.pks)
-        return count
+        return await role_dao.delete(db, obj.pks)
 
 
 role_service: RoleService = RoleService()

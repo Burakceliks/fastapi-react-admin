@@ -457,4 +457,20 @@ STAFF 这类「开了过滤、没有规则」的人连自己都查不到（同�
 只去掉 `FORCESEEK` → 导入那条在**新建的小库**（10 行）上两次都红在 1222，⚠️ 但在被复现脚本灌到 2458 行的库上**照样绿**（表大了优化器自己选 seek）。
 迁移在 SQL Server / PostgreSQL 私有库上都是 up → down → up，四个索引按预期出现 / 消失；回归（审计 · 删用户 · 导入 · MFA · 第三方账号 · 迁移守卫）
 SQL Server 231 条、PostgreSQL 86 条（两条 SQL Server 专属的跳过）全绿。**没验过**：MySQL（InnoDB 的 DELETE 走扫描时也会锁每一行，按理同样受益，没跑过）·
-按 `role_id` 查 `sys_user_role`（给角色加人 / 摘人）这一侧没加索引，那条路径没复现过。
+按 `role_id` 查 `sys_user_role`（给角色加人 / 摘人）这一侧没加索引，那条路径没复现过 —— 后来按锁顺序修掉了，见下一节（#472）。
+
+## 🔴 改角色 / 菜单时，「清哪些人的缓存」那条查询要在写之前（SQL Server，#472）
+
+**症状**：SQL Server 上，管理员 A 改角色 R 的名称 / 状态，同一时刻管理员 B 编辑一个用户、把 R 挂给他 —— 其中一个 500：`(1205) … deadlock victim`。
+改菜单 M × 给某个角色存含 M 的权限矩阵，同一个结局。PostgreSQL 碰不到。
+**根因**：`user_cache_manager.clear_by_role_id` / `clear_by_menu_id` / `clear_by_data_scope_id` / `clear_by_data_rule_id` 按**成员列**扫关联表，
+而 service 里原来是先 UPDATE 角色 / 菜单行（排他锁持有到提交）再调它们。编辑用户那边刚写完他的角色行、接着要读这个角色（`crud_user.update`，
+还有审计提交前解析角色名）—— 两边各攥着对方要的锁。上一节的父列索引管不到这里。
+**修法**：四个 service 里所有 `clear_by_*` 挪到写之前（它们只查人、把 Redis 删除登记成提交后的后台任务，所以挪前面不改变「提交后才删」）。
+扫描等别人的时候手里没有角色 / 菜单行的锁，就成不了环。❌ 只给成员列建索引不够：编辑用户是先删后插他自己的角色行，seek 也会撞上那一行（#472 issue 里记的对照实测）。
+只有「这次写不改变谁是成员」的入口能这么挪（改 / 删角色、菜单、数据范围、数据规则，改角色的菜单 / 范围）；加人 / 摘人走 `clear()`，直接给出那几个人。
+**实测证据**（2026-11-30，SQL Server 私有库）：`tests/api_v1/test_cache_clear_lock_order.py` 两条 —— A 写一行关联表不提交，B 走真实的 `role_service.update` /
+`menu_service.update`，等 `sys.dm_exec_requests` 显示 B 被 A 挡住之后 A 去读那个角色 / 菜单。修后 A 读得到、B 随后提交；把两个 service 换回 main 的写法，
+两条都红在 A 的 `Lock request time out`（B 攥着排他锁在等 A）。⚠️ 菜单那条要先给角色挂一个已提交的成员：清缓存的查询从 `sys_user_role` 出发按角色找
+`sys_role_menu`，角色下没人时碰不到 A 那一行（第一版就是这样「前提不成立」的）。回归：admin 模块 + 通知 + 时区 1067 条，SQL Server 全绿；
+PostgreSQL 上 1 条 `test_mfa.py` 的并发用例整套跑时红过一次，单独连跑 3 次都绿，那块代码这次没动。

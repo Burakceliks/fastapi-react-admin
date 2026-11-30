@@ -15,6 +15,7 @@ audience_admits(viewer, source)   这个人在不在这个来源的受众里 —
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, case, false, literal, or_, select
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from backend.common.enums import StatusType
-from backend.plugin.notification.enums import AudienceKind
+from backend.plugin.notification.enums import IN_BATCH, AudienceKind
 from backend.plugin.notification.model import NotificationAudience
 
 
@@ -161,10 +162,11 @@ async def audience_user_clause(db: AsyncSession, source: str) -> ColumnElement[b
     for kind, target_id in rows:
         by_kind.setdefault(kind, set()).add(target_id)
     conds: list[ColumnElement[bool]] = []
+    # IN 列表分批（#472）：点名的人 / 部门树展开后的部门可以过两千个，SQL Server 一条请求最多 2100 个参数
     if users := by_kind.get(AudienceKind.user.value):
-        conds.append(User.id.in_(sorted(users)))
+        conds.extend(User.id.in_(batch) for batch in batched(sorted(users), IN_BATCH))
     if depts := by_kind.get(AudienceKind.dept.value):
-        conds.append(User.dept_id.in_(sorted(await _with_descendants(db, depts))))
+        conds.extend(User.dept_id.in_(batch) for batch in batched(sorted(await _with_descendants(db, depts)), IN_BATCH))
     if roles := by_kind.get(AudienceKind.role.value):
         holders = (
             select(user_role.c.user_id)

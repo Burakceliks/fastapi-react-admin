@@ -18,11 +18,12 @@ AsyncRedisManager，而推送失败本来就被 `_push()` 吞掉——不顶的�
 import asyncio
 
 from collections.abc import Awaitable, Callable, Generator
+from itertools import batched
 from typing import TypeVar
 
 import pytest
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.testclient import TestClient
 
@@ -89,15 +90,14 @@ def cleanup() -> Generator[list[str], None, None]:
     yield titles
 
     async def _purge(db: AsyncSession) -> None:
+        # 分批 / 子查询：造了两千多条的那条用例下，一次塞进 IN 的话清理自己就在 SQL Server 上炸（#472）
         fresh = {r[0] for r in (await db.execute(select(NotificationRead.id))).all()} - before
-        if fresh:
-            await db.execute(delete(NotificationRead).where(NotificationRead.id.in_(fresh)))
+        for batch in batched(fresh, 500):
+            await db.execute(delete(NotificationRead).where(NotificationRead.id.in_(batch)))
         for title in titles:
-            rows = (await db.execute(select(Notification.id).where(Notification.title == title))).all()
-            pks = [r[0] for r in rows]
-            if pks:
-                await db.execute(delete(NotificationRead).where(NotificationRead.notification_id.in_(pks)))
-                await db.execute(delete(Notification).where(Notification.id.in_(pks)))
+            mine = select(Notification.id).where(Notification.title == title)
+            await db.execute(delete(NotificationRead).where(NotificationRead.notification_id.in_(mine)))
+            await db.execute(delete(Notification).where(Notification.title == title))
 
     _run_on_test_db(_purge)
 
@@ -421,3 +421,39 @@ def test_delete_read_only_clears_my_read_targeted(
     assert _find(items, 'pytest 清空 已读') is None
     assert _find(items, 'pytest 清空 未读') is not None
     assert _find(items, 'pytest 清空 已读广播') is not None
+
+
+def test_read_all_and_clear_read_with_more_ids_than_sql_server_takes(
+    client: TestClient, token_headers: dict[str, str], cleanup: list[str]
+) -> None:
+    """
+    🔴 #472：「全部已读」「清空已读」拿的是这个人的**全部**未读 / 已读，原来整批塞进一个 IN。
+    SQL Server 一条请求最多 2100 个参数（实测 2098 个起报 42000），攒过这个数之后两个按钮对这个人永久 500。
+    PostgreSQL 的上限是 32767、MySQL 没有，所以这条只在 SQL Server 上能红（CI 的 `pytest · SQL Server` job）
+    """
+    title = 'pytest 超过参数上限'
+    count = 2300
+    cleanup.append(title)
+    me = int(_my_id(client, token_headers))
+
+    async def _seed(db: AsyncSession) -> None:
+        db.add_all([Notification(title=title, content='x', category=0, recipient_id=me) for _ in range(count)])
+        await db.flush()
+
+    _run_on_test_db(_seed)
+
+    async def _read_rows(db: AsyncSession) -> int:
+        mine = select(Notification.id).where(Notification.title == title)
+        stmt = select(func.count()).select_from(NotificationRead).where(NotificationRead.notification_id.in_(mine))
+        return int((await db.execute(stmt)).scalar_one())
+
+    assert _run_on_test_db(_read_rows) == 0, '前提：造出来的都是未读'
+    res = client.put(f'{NOTIFICATIONS}/read-all', headers=token_headers)
+    assert res.status_code == 200 and res.json()['code'] == 200, res.text
+    assert _run_on_test_db(_read_rows) == count
+
+    res = client.delete(f'{NOTIFICATIONS}/read', headers=token_headers)
+    assert res.status_code == 200 and res.json()['code'] == 200, res.text
+    assert res.json()['data'] >= count
+    assert {deleted != 0 for _, _, deleted in _rows_by_title(title)} == {True}
+    assert _run_on_test_db(_read_rows) == 0, '删掉的通知，已读标记也要一起清掉'

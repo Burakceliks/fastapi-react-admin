@@ -16,6 +16,7 @@ UTC 或固定偏移，不中招；MySQL 读回来被补上应用时区，会中�
 """
 
 from datetime import UTC, datetime, timedelta
+from datetime import timezone as fixed_offset
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -73,6 +74,41 @@ def test_spring_forward_instants_round_trip(ny: None) -> None:
     # ⚠️ 不能直接 `bind(after) - bind(before)`：同一个 ZoneInfo 的两个值相减，Python 按**墙上时间**减、
     # 不看偏移，跨夏令时会算出 61 分钟（实测）。算时长先转 UTC
     assert bind(after).astimezone(UTC) - bind(before).astimezone(UTC) == timedelta(minutes=1)
+
+
+LONDON = ZoneInfo('Europe/London')
+WINTER_NOW_LONDON = datetime(2026, 11, 30, 12, 0, tzinfo=LONDON)  # GMT，偏移恰好是 0
+
+
+@pytest.fixture
+def london_winter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, 'tz_info', LONDON)
+    monkeypatch.setattr(timezone, 'now', lambda: WINTER_NOW_LONDON)
+
+
+def mysql_round_trip(value: datetime) -> datetime:
+    """MySQL 的 DATETIME 只存墙上时间：绑定之后丢掉偏移，读回来再按应用时区补上"""
+    return TimeZone().process_result_value(bind(value).replace(tzinfo=None), None)
+
+
+def test_utc_value_in_summer_written_while_the_current_offset_is_zero(london_winter: None) -> None:
+    """🔴 #472：伦敦冬季（当前偏移 0）写一个夏令时区间里的 UTC 值 —— 前端一律发 `…Z`。
+
+    原来的捷径是「偏移和**现在**一样就不换算」：0 == 0，于是按 UTC 墙上时间 08:00 落库，
+    读回来当成 08:00 BST = 07:00Z，早一小时（定在 7 月 1 日 09:00 发布的公告 08:00 就发了）
+    """
+    summer = datetime(2026, 7, 1, 8, 0, tzinfo=UTC)  # 伦敦 09:00 BST
+    out = bind(summer)
+    assert (out.hour, out.utcoffset()) == (9, timedelta(hours=1))
+    assert mysql_round_trip(summer) == summer
+
+
+def test_a_fixed_offset_equal_to_now_but_from_the_other_season(ny: None) -> None:
+    """同一个形状换个方向：纽约夏季（当前 -04:00）写一个固定 -04:00 的冬季时刻（开放接口 / SDK 自带偏移的调用方）"""
+    winter = datetime(2026, 1, 15, 9, 0, tzinfo=fixed_offset(timedelta(hours=-4)))  # = 08:00 EST
+    out = bind(winter)
+    assert (out.hour, out.utcoffset()) == (8, timedelta(hours=-5))
+    assert mysql_round_trip(winter) == winter
 
 
 @pytest.mark.xfail(

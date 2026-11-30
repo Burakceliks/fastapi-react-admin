@@ -2,12 +2,13 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from itertools import batched
 
 from sqlalchemy import Select, and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.security.data_scope import DataScopedCRUD
-from backend.plugin.notification.enums import DeliveryStatus
+from backend.plugin.notification.enums import IN_BATCH, DeliveryStatus
 from backend.plugin.notification.model import NotificationDelivery, NotificationPolicy, NotificationPref
 from backend.utils.timezone import timezone
 
@@ -52,12 +53,14 @@ class CRUDNotificationPref(DataScopedCRUD[NotificationPref]):
     async def get_for_users(
         self, db: AsyncSession, user_ids: Sequence[int], kind: str | None = None
     ) -> Sequence[NotificationPref]:
-        if not user_ids:
-            return []
-        stmt = select(NotificationPref).where(NotificationPref.user_id.in_(list(user_ids)))
-        if kind is not None:
-            stmt = stmt.where(NotificationPref.kind == kind)
-        return (await db.scalars(stmt)).all()
+        rows: list[NotificationPref] = []
+        # IN 列表分批：手动发送的收件人没有上限，SQL Server 一条请求最多 2100 个参数（#472）
+        for batch in batched(dict.fromkeys(user_ids), IN_BATCH):
+            stmt = select(NotificationPref).where(NotificationPref.user_id.in_(batch))
+            if kind is not None:
+                stmt = stmt.where(NotificationPref.kind == kind)
+            rows.extend((await db.scalars(stmt)).all())
+        return rows
 
     async def upsert(self, db: AsyncSession, *, user_id: int, kind: str, channel: str, enabled: bool) -> None:
         row = await db.scalar(
