@@ -157,11 +157,12 @@ class MenuService:
         """
 
         await self.check_update(db=db, pk=pk, obj=obj)
-        count = await menu_dao.update(db, pk, obj)
-        menu_dataset.invalidate_after_commit(db)
         # 整棵下级都要清：停用 / 挪到停用的目录下，影响的是下级按钮的权限码，
         # 而持有那些按钮的角色未必持有这一项（用户缓存里的菜单状态是按上级算过的，见 `get_jwt_user`）
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_menu_id(db, background_tasks, await menu_dao.get_subtree_ids(db, pk))
+        count = await menu_dao.update(db, pk, obj)
+        menu_dataset.invalidate_after_commit(db)
         return count
 
     @staticmethod
@@ -178,10 +179,12 @@ class MenuService:
         children = await menu_dao.get_children(db, pk)
         if children:
             raise errors.ConflictError(msg=t('error.menu.has_children'))
+        # 🔴 先查要清哪些人、再删：`menu_dao.delete` 会连带删掉角色 ↔ 菜单的关联行，删完再查就一个人都查不到了；
+        # 锁顺序也是这个先后（#472，见 `user_cache_manager` 类注释）
+        await user_cache_manager.clear_by_menu_id(db, background_tasks, [pk])
         count = await menu_dao.delete(db, pk)
         if count:
             menu_dataset.invalidate_after_commit(db)
-            await user_cache_manager.clear_by_menu_id(db, background_tasks, [pk])
         return count
 
 

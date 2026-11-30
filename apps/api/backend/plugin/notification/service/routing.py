@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -103,7 +104,10 @@ async def resolve(db: AsyncSession, kind: NotificationKind, user_ids: Sequence[i
     prefs: dict[tuple[int, str], bool] = {
         (p.user_id, p.channel): p.enabled for p in await notification_pref_dao.get_for_users(db, user_ids, kind.code)
     }
-    users = {u.id: u for u in (await db.execute(select(*_RECIPIENT_COLUMNS).where(User.id.in_(list(user_ids))))).all()}
+    users: dict[int, Any] = {}
+    # IN 列表分批：手动发送的收件人没有上限，SQL Server 一条请求最多 2100 个参数（#472）
+    for batch in batched(dict.fromkeys(user_ids), 500):
+        users.update({u.id: u for u in (await db.execute(select(*_RECIPIENT_COLUMNS).where(User.id.in_(batch)))).all()})
 
     routes: list[Route] = []
     for uid in dict.fromkeys(user_ids):

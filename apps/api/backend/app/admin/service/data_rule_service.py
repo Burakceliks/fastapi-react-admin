@@ -217,9 +217,9 @@ class DataRuleService:
             raise errors.NotFoundError(msg=t('error.data_rule.not_found'))
         if data_rule.name != obj.name and await data_rule_dao.get_by_name(db, obj.name):
             raise errors.ConflictError(msg=t('error.data_rule.already_exists'))
-        count = await data_rule_dao.update(db, pk, obj)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_data_rule_id(db, background_tasks, [pk])
-        return count
+        return await data_rule_dao.update(db, pk, obj)
 
     @staticmethod
     async def delete(*, db: AsyncSession, background_tasks: BackgroundTasks, obj: DeleteDataRuleParam) -> int:
@@ -231,9 +231,9 @@ class DataRuleService:
         :param obj: 规则 ID 列表
         :return:
         """
-        count = await data_rule_dao.delete(db, obj.pks)
+        # 🔴 先查要清哪些人、再写（#472）：见 `user_cache_manager` 类注释「锁顺序」那段
         await user_cache_manager.clear_by_data_rule_id(db, background_tasks, obj.pks)
-        return count
+        return await data_rule_dao.delete(db, obj.pks)
 
 
 data_rule_service: DataRuleService = DataRuleService()
