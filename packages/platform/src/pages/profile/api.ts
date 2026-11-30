@@ -380,18 +380,33 @@ export const passkeysQuery = queryOptions({
 })
 
 /**
- * 添加一把：本人再确认一次（当前密码 / 动态码）并取注册挑战 → 浏览器弹指纹 / 面容 / PIN → 交注册结果。
- * 浏览器那一步的错原样抛（`passkeyErrorMessage` 翻译）。
+ * 添加一把的第一步：本人再确认一次（当前密码 / 动态码）并取注册挑战。
+ *
+ * 🔴 这一步成功就用掉了动态码 / 恢复码，拿到的挑战要留着给浏览器那一步重试用，别再取第二次（#470，见 `passkey-confirmation.ts`）。
  * 🔴 字段名 `password` / `otp` 是后端操作日志打码清单里的键，别改名（#457 评审：不再确认的话，泄露的 token 就能添上别人的认证器）
+ */
+export function usePasskeyOptions() {
+  const qc = useQueryClient()
+  return useMutation({
+    meta: { suppressErrorToast: true },
+    mutationFn: ({ password, otp }: { password?: string; otp?: string }) =>
+      api.POST<Record<string, unknown>>('/api/v1/sys/users/me/passkeys/options', {
+        body: { password: password || null, otp: otp || null },
+      }),
+    // 用的是恢复码的话，二次验证块上「还剩几个」要跟着变
+    onSuccess: () => qc.invalidateQueries({ queryKey: mfaKeys.status }),
+  })
+}
+
+/**
+ * 第二步：拿第一步的挑战 → 浏览器弹指纹 / 面容 / PIN → 交注册结果。
+ * 浏览器那一步的错原样抛（`passkeyErrorMessage` 翻译；`keepAfterFailure` 据此决定挑战留不留）。
  */
 export function useAddPasskey() {
   const qc = useQueryClient()
   return useMutation({
     meta: { suppressErrorToast: true },
-    mutationFn: async ({ name, password, otp }: { name: string; password?: string; otp?: string }) => {
-      const options = await api.POST<Record<string, unknown>>('/api/v1/sys/users/me/passkeys/options', {
-        body: { password: password || null, otp: otp || null },
-      })
+    mutationFn: async ({ name, options }: { name: string; options: Record<string, unknown> }) => {
       const credential = await createPasskeyCredential(options)
       return api.POST<Passkey>('/api/v1/sys/users/me/passkeys', { body: { name, credential } })
     },

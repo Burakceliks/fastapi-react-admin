@@ -18,20 +18,26 @@ import {
   passwordStatusQuery,
   useAddPasskey,
   useDeletePasskey,
+  usePasskeyOptions,
   useRenamePasskey,
   type Passkey,
 } from './api'
+import { confirmationFrom, keepAfterFailure, stillValid, type PasskeyConfirmation } from './passkey-confirmation'
 
 /**
  * 个人中心「安全」里的通行密钥：添加 · 改名 · 删除。登录页那一侧在 `apps/web/src/routes/_guest/-passkey-sign-in.tsx`。
  *
  * - 浏览器不支持 / 服务端没开时**照样列出已有的**（能删），只是不给「添加」—— 别让人以为钥匙没了
  * - 浏览器那一步被取消不是错误，提示用普通语气（`passkeyErrorMessage` 已经区分）
+ * - 🔴 再确认换来的挑战留到用掉或过期为止：取消后再点「添加」直接拿它重来，不再要码（#470，见 `passkey-confirmation.ts`）
+ * - 🔴 决定「要不要输密码 / 动态码」的两条查询取不到时显示错误 + 重试、不许提交（硬纪律 9，#470）：
+ *   原来按 `data?.has_password` 直接不画输入框，表单照样能交，后端回「当前密码不对」而界面上没地方填
  */
 export function PasskeyBlock() {
   const { t } = useTranslation()
   const list = useQuery(passkeysQuery)
   const enabled = useQuery(passkeyEnabledQuery)
+  const prepare = usePasskeyOptions()
   const add = useAddPasskey()
   const rename = useRenamePasskey()
   const del = useDeletePasskey()
@@ -41,11 +47,19 @@ export function PasskeyBlock() {
   const mfa = useQuery(mfaStatusQuery)
   const [password, setPassword] = React.useState('')
   const [otp, setOtp] = React.useState('')
+  const [confirmed, setConfirmed] = React.useState<PasskeyConfirmation | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [editing, setEditing] = React.useState<{ id: string; name: string } | null>(null)
   const [pendingDelete, setPendingDelete] = React.useState<Passkey | null>(null)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
   const supported = passkeySupported()
+
+  // 挑战到期就丢掉，输入框回来（服务端那份同一时刻过期）
+  React.useEffect(() => {
+    if (!confirmed) return
+    const timer = window.setTimeout(() => setConfirmed(null), Math.max(0, confirmed.until - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [confirmed])
 
   if (list.error) return <QueryError error={list.error} onRetry={() => void list.refetch()} />
   if (!list.data) return <Skeleton className="h-16" />
@@ -53,12 +67,26 @@ export function PasskeyBlock() {
   async function onAdd(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    try {
-      await add.mutateAsync({ name: name.trim() || t('我的设备'), password, otp })
-      setName('')
+    let current = stillValid(confirmed, Date.now()) ? confirmed : null
+    if (!current) {
+      try {
+        current = confirmationFrom(await prepare.mutateAsync({ password, otp }), Date.now())
+      } catch (err) {
+        // 密码 / 动态码没过：服务端没消费任何东西，框里的留着改
+        setError(passkeyErrorMessage(err, t))
+        return
+      }
+      // 码已经用掉了：留在框里只会让人原样再交一次
       setPassword('')
       setOtp('')
+      setConfirmed(current)
+    }
+    try {
+      await add.mutateAsync({ name: name.trim() || t('我的设备'), options: current.options })
+      setConfirmed(null)
+      setName('')
     } catch (err) {
+      if (!keepAfterFailure(err)) setConfirmed(null)
       setError(passkeyErrorMessage(err, t))
     }
   }
@@ -76,6 +104,10 @@ export function PasskeyBlock() {
   }
 
   const canAdd = supported && enabled.data?.enabled !== false
+  const isConfirmed = stillValid(confirmed, Date.now())
+  // 已经确认过就用不着这两条查询了，它们后来失败也不挡
+  const statusError = isConfirmed ? null : (pwd.error ?? mfa.error)
+  const statusLoading = !isConfirmed && (pwd.isPending || mfa.isPending)
 
   return (
     <div className="flex flex-col gap-3" data-testid="passkey-block">
@@ -155,12 +187,25 @@ export function PasskeyBlock() {
 
       {canAdd ? (
         <form onSubmit={onAdd} className="flex max-w-md flex-col gap-2">
-          <p className="text-sm text-muted-foreground">
-            {pwd.data && !pwd.data.has_password
-              ? t('这个账号还没有密码：先在上面「设置密码」里用第三方账号验证身份，再来添加。')
-              : t('添加前要再确认一次是你本人。')}
-          </p>
-          {pwd.data?.has_password ? (
+          {statusError ? (
+            <QueryError
+              error={statusError}
+              testId="passkey-reauth-error"
+              onRetry={() => {
+                if (pwd.error) void pwd.refetch()
+                if (mfa.error) void mfa.refetch()
+              }}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground" data-testid="passkey-reauth-hint">
+              {isConfirmed
+                ? t('已确认是你本人，直接点「添加通行密钥」继续，不用再输一遍。')
+                : pwd.data && !pwd.data.has_password
+                  ? t('这个账号还没有密码：先在上面「设置密码」里用第三方账号验证身份，再来添加。')
+                  : t('添加前要再确认一次是你本人。')}
+            </p>
+          )}
+          {!isConfirmed && pwd.data?.has_password ? (
             <Input
               type="password"
               autoComplete="current-password"
@@ -171,7 +216,7 @@ export function PasskeyBlock() {
               data-testid="passkey-password-input"
             />
           ) : null}
-          {mfa.data?.enabled ? (
+          {!isConfirmed && mfa.data?.enabled ? (
             <Input
               inputMode="numeric"
               autoComplete="one-time-code"
@@ -190,7 +235,11 @@ export function PasskeyBlock() {
               placeholder={t('起个名字，比如「我的手机」')}
               data-testid="passkey-name-input"
             />
-            <Button type="submit" disabled={add.isPending} data-testid="passkey-add">
+            <Button
+              type="submit"
+              disabled={add.isPending || prepare.isPending || statusLoading || statusError !== null}
+              data-testid="passkey-add"
+            >
               {t('添加通行密钥')}
             </Button>
           </div>

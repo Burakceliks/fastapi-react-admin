@@ -1,6 +1,6 @@
 import math
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -162,15 +162,24 @@ class UserPasswordHistoryService:
             raise errors.AuthorizationError(msg=t('error.auth.too_many_failed_attempts'))
 
     @staticmethod
-    async def check_password_expiry_status(db: AsyncSession, password_changed_time: datetime) -> int | None:
+    async def check_password_expiry_status(db: AsyncSession, user: User) -> int | None:
         """
         检查密码过期状态
 
+        🔴 没有密码的账号（第三方登录自动建的）不适用，直接放过（#470）。它的 `last_password_changed_time`
+        是建号时刻（模型上的 `default_factory`），照算的话建号满 `USER_PASSWORD_EXPIRY_DAYS` 天后，通行密钥 /
+        手机验证码登录一律「密码已过期，请修改密码」—— 让人去改一个不存在的密码，而第三方登录不查、照样能进。
+        也不能靠把那一列置空：下面 `not password_changed_time` 那一支把空值当成已过期。
+        判据是「有没有密码」，所以这里收用户、不收时间 —— 以后新加的登录方式照样不用记
+
         :param db: 数据库会话
-        :param password_changed_time: 密码修改时间
-        :return:
+        :param user: 要登录的用户（库里那一行）
+        :return: 快到期时返回剩余天数，否则 None
         """
+        if not user.password:
+            return None
         await load_user_security_config(db)
+        password_changed_time = user.last_password_changed_time
 
         if settings.USER_PASSWORD_EXPIRY_DAYS == 0:
             return None

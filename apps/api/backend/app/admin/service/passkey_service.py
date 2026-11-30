@@ -241,6 +241,29 @@ async def login_options() -> PasskeyLoginOptions:
     return PasskeyLoginOptions(challenge_id=challenge_id, options=json.loads(options_to_json(options)))
 
 
+def _assertion_parts(credential: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    """
+    从断言里取凭据 ID 和 `response`。形状不对一律按「无效」拒，而且在查库**之前**（#470）。
+
+    🔴 原来 `response` 是字符串 / 数组时，取 userHandle 的 `.get` 抛 AttributeError —— 不是业务异常，
+    `passkey_login` 的两个 except 都接不住：500、不计 IP 失败、不写登录日志；而且只有 rawId 命中库里已有凭据时
+    才 500（查无是 403），失败对外不再是同一句
+    """
+    raw_id = credential.get('rawId') or credential.get('id')
+    try:
+        raw = base64url_to_bytes(raw_id) if isinstance(raw_id, str) else b''
+    except Exception:
+        raw = b''
+    if not raw:
+        log.info('通行密钥登录：凭据里没有可用的 id')
+        raise _invalid()
+    response = credential.get('response')
+    if not isinstance(response, dict):
+        log.info('通行密钥登录：断言里的 response 不是对象')
+        raise _invalid()
+    return raw, response
+
+
 async def verify_login(
     db: AsyncSession, challenge_id: str, credential: dict[str, Any]
 ) -> tuple[User, UserPasskey, int]:
@@ -254,14 +277,7 @@ async def verify_login(
     if not challenge:
         raise errors.AuthorizationError(msg=t('error.passkey.challenge_expired'))
 
-    raw_id = credential.get('rawId') or credential.get('id')
-    try:
-        raw = base64url_to_bytes(raw_id) if isinstance(raw_id, str) else b''
-    except Exception:
-        raw = b''
-    if not raw:
-        log.info('通行密钥登录：凭据里没有可用的 id')
-        raise _invalid()
+    raw, response = _assertion_parts(credential)
 
     row = await db.scalar(select(UserPasskey).where(UserPasskey.credential_hash == _credential_hash(raw)))
     if row is None:
@@ -273,7 +289,7 @@ async def verify_login(
         log.info(f'通行密钥登录：凭据 {row.id} 的用户已不存在')
         raise _invalid()
 
-    handle = (credential.get('response') or {}).get('userHandle')
+    handle = response.get('userHandle')
     if handle:
         try:
             handle_ok = base64url_to_bytes(handle) == user_handle(user)

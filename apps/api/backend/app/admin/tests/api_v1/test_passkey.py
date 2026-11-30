@@ -10,6 +10,7 @@ import os
 import struct
 
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import cbor2
@@ -21,10 +22,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from starlette.testclient import TestClient
 from webauthn.helpers import bytes_to_base64url
 
-from backend.app.admin.model import UserPasskey
+from backend.app.admin.model import User, UserPasskey
 from backend.common.i18n import t
 from backend.core.conf import settings
 from backend.tests.utils.data_change import changes_of, engine
+from backend.utils.timezone import timezone
 
 RP_ID = 'localhost'
 ORIGIN = 'http://localhost:8888'
@@ -438,3 +440,69 @@ def test_a_huge_login_assertion_is_refused_before_parsing(client: TestClient) ->
     huge = {'id': 'x', 'rawId': 'x', 'type': 'public-key', 'response': {'clientDataJSON': 'A' * (40 * 1024)}}
     resp = client.post('/auth/passkey/login', json={'challenge_id': first['challenge_id'], 'credential': huge})
     assert resp.status_code == 422, resp.text
+
+
+# ── #470：没有密码的账号不判过期 · 形状不对的断言 ─────────────────────────────────
+
+
+def _age_password(user_id: str, *, passwordless: bool) -> None:
+    """把临时用户的改密时间拨回 400 天前；`passwordless` 时再把密码清掉（= 第三方登录自动建的号）"""
+    values: dict[str, Any] = {'last_password_changed_time': timezone.now() - timedelta(days=400)}
+    if passwordless:
+        values |= {'password': None, 'salt': None}
+    table = User.__table__
+    with engine().begin() as conn:
+        conn.execute(sa.update(table).where(table.c.id == int(user_id)).values(**values))
+
+
+@pytest.mark.parametrize(('account', 'code'), [('no-password', 200), ('has-password', 403)])
+def test_password_expiry_only_applies_to_accounts_that_have_a_password(
+    client: TestClient, registered, monkeypatch: pytest.MonkeyPatch, account: str, code: int
+) -> None:
+    """
+    🔴 第三方登录建的号没有密码，`last_password_changed_time` 却是建号时刻：照算的话满一年通行密钥就登不进了，
+    提示还让人去改一个不存在的密码（#470）。有密码的那一组是对照 —— 只测「放得过」的话，从不检查过期的实现也是绿的
+    """
+    from backend.app.admin.service import user_password_history_service as module
+
+    async def keep_settings(_db: object) -> None:
+        """不从参数配置表里读：测试库那一组的值不归这条测试管"""
+
+    monkeypatch.setattr(module, 'load_user_security_config', keep_settings)
+    monkeypatch.setattr(settings, 'USER_PASSWORD_EXPIRY_DAYS', 365)
+    me, auth, _ = registered
+    _age_password(me['id'], passwordless=account == 'no-password')
+    body = _login(client, auth)[0].json()
+    assert body['code'] == code, body
+    if code == 403:
+        assert body['msg'] == t('error.auth.password_expired')
+
+
+@pytest.mark.parametrize('response', ['x', [1]], ids=['string', 'array'])
+def test_a_malformed_assertion_is_an_invalid_passkey_not_a_500(
+    client: TestClient, registered, monkeypatch: pytest.MonkeyPatch, response: Any
+) -> None:
+    """
+    🔴 rawId 命中库里一把真钥匙、`response` 却不是对象：原来取 userHandle 时 AttributeError → 500，
+    不计 IP 失败、不写登录日志，而查无那把钥匙时是 403 —— 失败对外不再是同一句（#470）
+    """
+    from backend.app.admin.service.user_password_history_service import password_security_service as pss
+
+    calls: list[str] = []
+    real_ip = pss.handle_ip_login_failure
+
+    async def ip_failure(ip: str, username: str | None = None) -> None:
+        calls.append('ip')
+        await real_ip(ip, username)
+
+    monkeypatch.setattr(pss, 'handle_ip_login_failure', ip_failure)
+    _, auth, _ = registered
+    first = client.post('/auth/passkey/options').json()['data']
+    credential = auth.get(first['options'])
+    credential['response'] = response
+    body = client.post(
+        '/auth/passkey/login', json={'challenge_id': first['challenge_id'], 'credential': credential}
+    ).json()
+    assert body['code'] == 403, body
+    assert body['msg'] == '通行密钥无效，请换一把或用密码登录'
+    assert calls == ['ip'], '形状不对也是一次失败的登录，要计入 IP'
