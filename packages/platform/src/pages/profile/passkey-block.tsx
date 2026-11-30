@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ApiError } from '@admin/api'
 import { formatDateTime } from '@admin/i18n'
 import { Alert } from '@admin/ui/components/alert'
 import { Button } from '@admin/ui/components/button'
@@ -22,7 +23,13 @@ import {
   useRenamePasskey,
   type Passkey,
 } from './api'
-import { confirmationFrom, keepAfterFailure, stillValid, type PasskeyConfirmation } from './passkey-confirmation'
+import {
+  confirmationFrom,
+  keepAfterFailure,
+  optionsForAttempt,
+  stillValid,
+  type PasskeyConfirmation,
+} from './passkey-confirmation'
 
 /**
  * 个人中心「安全」里的通行密钥：添加 · 改名 · 删除。登录页那一侧在 `apps/web/src/routes/_guest/-passkey-sign-in.tsx`。
@@ -72,7 +79,8 @@ export function PasskeyBlock() {
       try {
         current = confirmationFrom(await prepare.mutateAsync({ password, otp }), Date.now())
       } catch (err) {
-        // 密码 / 动态码没过：服务端没消费任何东西，框里的留着改
+        // 密码 / 动态码没过：服务端回滚了，框里的留着改。网络错误例外 —— 服务端可能已经提交、码已经用掉，留着只会原样再交一次
+        if (err instanceof ApiError && err.isNetwork) setOtp('')
         setError(passkeyErrorMessage(err, t))
         return
       }
@@ -82,7 +90,7 @@ export function PasskeyBlock() {
       setConfirmed(current)
     }
     try {
-      await add.mutateAsync({ name: name.trim() || t('我的设备'), options: current.options })
+      await add.mutateAsync({ name: name.trim() || t('我的设备'), options: optionsForAttempt(current, Date.now()) })
       setConfirmed(null)
       setName('')
     } catch (err) {
@@ -105,8 +113,8 @@ export function PasskeyBlock() {
 
   const canAdd = supported && enabled.data?.enabled !== false
   const isConfirmed = stillValid(confirmed, Date.now())
-  // 已经确认过就用不着这两条查询了，它们后来失败也不挡
-  const statusError = isConfirmed ? null : (pwd.error ?? mfa.error)
+  // 已经确认过就用不着这两条查询了，它们后来失败也不挡；后台重取失败但手上还有上次的结果时也不挡
+  const statusError = isConfirmed ? null : ((pwd.data ? null : pwd.error) ?? (mfa.data ? null : mfa.error))
   const statusLoading = !isConfirmed && (pwd.isPending || mfa.isPending)
 
   return (

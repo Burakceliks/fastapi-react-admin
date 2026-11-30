@@ -413,7 +413,8 @@ STAFF 这类「开了过滤、没有规则」的人连自己都查不到（同�
 
 **实测证据**（2026-11-30，PostgreSQL 私有库 + 一次性 Redis）：`test_passkey.py` 新增 4 条，连同认证 / 手机登录 / 二次验证共 77 条全绿。
 变异：去掉「没有密码直接返回」→ `[no-password-200]` 红（`{'code': 403, 'msg': '密码已过期，请修改密码后重新登录'}`），有密码的对照组照绿；
-去掉形状校验 → `[string]` `[array]` 两条红。前端 `passkey-confirmation.test.ts` 6 条（留多久 · 浏览器的错留、`ApiError` 丢）。
+去掉形状校验 → `[string]` `[array]` 两条红。`tests/test_password_expiry.py` 3 条直接测函数（手机验证码登录的夹具是 admin，不好清它的密码，靠这条守），去掉那一行时两条无密码用例红。
+前端 `passkey-confirmation.test.ts` 8 条（留多久 · 交给浏览器的 `timeout` 是剩余时长 · 浏览器的错留、`ApiError` 丢，网络错误也是 `ApiError`）。
 **没验过**：浏览器里「取消 → 再点添加」和「状态取数失败显示错误块」这两段交互（通行密钥不在 E2E 套件里，见上）。
 
 ## 🔴 SQL Server：删用户 × 用户导入提交互相死锁（1205），删两个不同的人也会（#455）

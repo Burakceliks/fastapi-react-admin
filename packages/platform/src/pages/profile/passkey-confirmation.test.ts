@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from '@admin/api'
 
 import { PasskeyCancelled } from '../../auth/passkey'
-import { confirmationFrom, keepAfterFailure, stillValid } from './passkey-confirmation'
+import { confirmationFrom, keepAfterFailure, optionsForAttempt, stillValid } from './passkey-confirmation'
 
 /** 添加通行密钥：再确认换来的挑战留多久、什么时候丢（#470） */
 describe('通行密钥的再确认', () => {
@@ -24,6 +24,17 @@ describe('通行密钥的再确认', () => {
     const c = confirmationFrom({ timeout: 5_000 }, 100)
     expect(c.until).toBe(100)
     expect(stillValid(c, 100)).toBe(false)
+  })
+
+  it('交给浏览器的 timeout 是还剩多久，不是当初的完整时长', () => {
+    const c = confirmationFrom({ challenge: 'x', timeout: 300_000 }, 0)
+    expect(optionsForAttempt(c, 250_000)).toEqual({ challenge: 'x', timeout: 40_000 })
+    expect(optionsForAttempt(c, 290_000).timeout).toBe(1)
+    expect(c.options.timeout).toBe(300_000)
+  })
+
+  it('网络错误也丢：请求可能已经到了服务端', () => {
+    expect(keepAfterFailure(new ApiError(0, 0, '连不上服务器'))).toBe(false)
   })
 
   it('没有确认就不算有效', () => {

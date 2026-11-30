@@ -27,10 +27,19 @@ export function stillValid(c: PasskeyConfirmation | null, now: number): c is Pas
 }
 
 /**
+ * 交给浏览器的 options：`timeout` 换成**还剩**多久。原样交的话重试时浏览器弹窗按完整时长等，
+ * 可能比服务端那份挑战活得久 —— 人按完指纹才撞「操作已过期」，又得重新要码
+ */
+export function optionsForAttempt(c: PasskeyConfirmation, now: number): Record<string, unknown> {
+  return { ...c.options, timeout: Math.max(1, c.until - now) }
+}
+
+/**
  * 第二步失败之后这份挑战还留不留。
  *
  * - 浏览器那一步的错（取消 / 超时 / 这台设备已经加过 / 网址不对）没碰服务端，挑战还在 → 留
- * - 交到服务端的那一次（`ApiError`）：注册接口一进来就 `GETDEL` 了挑战，不管后面成没成 → 丢，下次重新确认
+ * - 交到服务端的那一次（`ApiError`）：注册接口一进来就 `GETDEL` 了挑战，不管后面成没成 → 丢，下次重新确认。
+ *   网络错误也是 `ApiError`（`isNetwork`）：请求可能已经到了服务端、只是响应丢了，同样当挑战没了处理
  */
 export function keepAfterFailure(err: unknown): boolean {
   return !(err instanceof ApiError)
