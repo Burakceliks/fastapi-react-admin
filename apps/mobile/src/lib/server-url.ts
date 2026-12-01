@@ -36,6 +36,16 @@ export function serverBaseUrl(raw: string): string | null {
 }
 
 /**
+ * 这个包连得了这个基址吗（#475）：正式包不放开明文流量（targetSdk ≥ 28 默认禁止，`release.yml` 刻意不加
+ * `usesCleartextTraffic`），`http://` 的地址在系统网络层就被拒，RN 只报一句笼统的 `Network request failed`
+ * —— 看起来像地址填错了。所以在**存之前**就拦下、说清楚原因，而不是让探测去撞那句话。
+ * `allowHttp` 由调用方给（`lib/config.ts: ALLOW_HTTP`：开发包、放开了明文的测试包为真），这个文件不读构建期变量，测试好跑
+ */
+export function blockedAsCleartext(base: string, allowHttp: boolean): boolean {
+  return !allowHttp && /^http:\/\//i.test(base)
+}
+
+/**
  * 基址里的主机（小写，不带协议、端口、路径）。cookie jar 按**主机**分、不看端口和协议（RFC 6265），
  * 所以「旧服务器的登出响应会不会清掉新服务器的 refresh cookie」要按它比，不能按整个基址比（`lib/revoke.ts`）
  */

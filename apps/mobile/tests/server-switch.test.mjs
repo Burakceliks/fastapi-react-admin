@@ -34,7 +34,7 @@ function load(relative, imports, globals = {}) {
 // ── 地址校验 ──────────────────────────────────────────────────────────────
 
 const serverUrl = load('../src/lib/server-url.ts', {})
-const { serverBaseUrl } = serverUrl
+const { serverBaseUrl, blockedAsCleartext } = serverUrl
 
 test('合格的地址规范化成不带末尾斜杠的基址', () => {
   assert.equal(serverBaseUrl('  https://fra.example.com/  '), 'https://fra.example.com')
@@ -268,3 +268,12 @@ test('探测失败分类：HTTP 错 / 不像本项目后端 / 网络错，都不
   assert.deepEqual(plain(await p), { kind: 'network', message: 'Network request failed' })
   assert.equal(h.calls.switched, 0)
 })
+
+test('正式包拒收 http:// 的服务器地址（#475）：系统不许明文流量，探测只会撞上一句笼统的「连不上」', () => {
+  assert.equal(blockedAsCleartext('http://192.168.1.10:8080', false), true)
+  assert.equal(blockedAsCleartext('HTTP://intra.example.com', false), true)
+  assert.equal(blockedAsCleartext('https://admin.example.com', false), false)
+  // 开发包 / 放开了明文的测试包照常能填 http
+  assert.equal(blockedAsCleartext('http://10.0.2.2:8001', true), false)
+})
+

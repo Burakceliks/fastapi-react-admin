@@ -86,7 +86,18 @@ test('读清单：成功时带上解析好的 APK 地址', async () => {
     return { ok: true, status: 200, json: async () => ({ version: '1.3.0', apk: 'admin-mobile-1.3.0.apk' }) }
   }
   const r = await m.fetchManifest(ok, MANIFEST)
-  assert.equal(r.apkUrl.endsWith('/latest/download/admin-mobile-1.3.0.apk'), true)
+  // 🔴 #475：GitHub 的 latest/download 会跟着「下载那一刻的 latest」跳，钉到清单版本那个 Release
+  assert.equal(r.apkUrl, 'https://github.com/yile2020/fastapi-react-admin/releases/download/v1.3.0/admin-mobile-1.3.0.apk')
+})
+
+test('APK 地址钉版本：只改 GitHub 的 latest/download，自己服务器上的原样用（#475）', () => {
+  const pin = (manifest) => m.parseManifest({ version: '1.4.0', apk: 'admin-mobile-1.4.0.apk' }, manifest).apkUrl
+  assert.equal(pin(MANIFEST), 'https://github.com/yile2020/fastapi-react-admin/releases/download/v1.4.0/admin-mobile-1.4.0.apk')
+  assert.equal(pin('https://intra.example.com/app/latest/download/latest-android.json'), 'https://intra.example.com/app/latest/download/admin-mobile-1.4.0.apk')
+  assert.equal(
+    m.parseManifest({ version: 'v1.4.0', apk: 'https://cdn.example.com/a.apk' }, MANIFEST).apkUrl,
+    'https://cdn.example.com/a.apk',
+  )
 })
 
 test('清单地址：EXPO_PUBLIC_UPDATE_MANIFEST_URL 覆盖默认值，空串当没配', () => {

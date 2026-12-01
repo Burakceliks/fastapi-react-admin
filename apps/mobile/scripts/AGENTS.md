@@ -117,7 +117,7 @@ base64 -w0 fra-release.jks > fra-release.jks.b64     # macOS：base64 -i fra-rel
 🔴 **`fra-release.jks` 和两个密码另外备份**（密码管理器 + 离线一份）：丢了就再也发不出能覆盖安装的升级包，
 所有用户都得卸载重装；也别提交进仓库。
 
-两个可选的仓库变量（Settings → Variables）：`MOBILE_API_BASE`（App 的默认后端，默认 `https://fra.wubunan.com`）·
+两个仓库变量（Settings → Variables）：`MOBILE_API_BASE`（App 的默认后端；只有本仓库没配时回落 `https://fra.wubunan.com`，**fork 必须配**，见下面 #475 那节）·
 `MOBILE_UPDATE_MANIFEST_URL`（清单地址，默认是**跑流水线的那个仓库**的 `releases/latest/download/latest-android.json`，fork 不会去查上游）。
 国内 / 内网要自己托管时：把 Release 里的 APK 和 `latest-android.json` **两个文件原样**放到同一个目录，变量指向那个清单 ——
 清单里 `apk` 写的是文件名，App 按清单所在目录解析。
@@ -233,3 +233,15 @@ Expo Go 也得是 57（`https://expo.dev/go` 下，或用 `~/.expo/android-apk-c
 
 上面两条外部路径都**不碰局域网**：走的都是「宿主机 loopback + WSL2 自带的
 localhostForwarding」，只有这台 Windows 自己够得着。
+
+## 🔴 发版的三处「装上才发现」（#475）
+
+| 症状 | 根因 | 修法 |
+|---|---|---|
+| 内网 http 部署装上正式 APK，表单收下 `http://…` 地址，探测只说「连不上这个地址」 | 正式包不放开明文流量（targetSdk 36，清单里刻意没有 `usesCleartextTraffic`），RN 的 fetch 只给一句 `Network request failed`；表单却收 http | `lib/server-url.ts: blockedAsCleartext` + `lib/config.ts: ALLOW_HTTP`（开发包、`EXPO_PUBLIC_ALLOW_HTTP=1` 的测试包为真）：存之前就拦、说原因。`.github/workflows/mobile-e2e.yml` 改清单的同时设这个变量 —— **两边要一致** |
+| 设置页「v1.3.0 可下载」点下去落到 GitHub 404（期间发了 1.4.0） | 清单只写文件名，按默认清单地址拼出 `releases/latest/download/…`，它跟着**下载那一刻**的 latest 跳；检查结果又永不过期 | `app-update.ts: pinToVersion` 把 GitHub 的这种地址钉成 `releases/download/v<清单版本>/…`（自己服务器上的原样用）；检查结果 6 小时过期，点下载前先重查 |
+| fork 出去打 tag 出的 APK，员工的账号密码发到本仓库维护者的站点 | `MOBILE_API_BASE` 漏配时回落写死的上游域名；本地 `apk.mjs` 同样 | `release.yml` 的「后端 / 更新清单地址」：非本仓库没配就失败，两个地址必须 `https://`；`apk.mjs` 不再有默认值，必须显式给 https 地址 |
+
+**实测证据**（2026-12-01）：`tests/app-update.test.mjs` / `server-switch.test.mjs` 新增 3 条，把 `pinToVersion` 换成原样返回、`blockedAsCleartext` 恒 false，三条都红；
+移动端 31 条全绿。**没实测**：真机装正式包连 http 地址、真跑一次 release.yml（fork 失败那一支、https 校验）—— workflow 改动只过了 `pnpm test:ci`。
+

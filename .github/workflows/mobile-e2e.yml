@@ -85,6 +85,8 @@ jobs:
       # 模拟器里 10.0.2.2 就是宿主机的 127.0.0.1，后端绑在回环上就够了。
       # 🔴 这是**构建期**焊进 APK 的字符串，打包那一步之前就要在
       EXPO_PUBLIC_API_BASE: http://10.0.2.2:8001
+      # 同样是构建期的：这个测试包放开了明文（见「测试包放开明文 HTTP」那一步），App 的服务器表单也要认 http://（#475，`lib/config.ts: ALLOW_HTTP`）
+      EXPO_PUBLIC_ALLOW_HTTP: "1"
       MAESTRO_CLI_NO_ANALYTICS: "1"
       MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
 
