@@ -114,10 +114,13 @@ function UpdateRow() {
   return (
     <PressRow
       testID="settings-check-update"
-      onPress={() => {
+      onPress={async () => {
         if (q.isFetching) return
-        if (latest) openApkDownload(latest.apkUrl, t)
-        else void q.refetch()
+        if (!latest) return void q.refetch()
+        // 点下载前先重查一次（#475）：查到的结果可能是几天前的，那之后又发了新版
+        const fresh = await q.refetch()
+        const target = fresh.data?.kind === 'available' ? fresh.data.latest : fresh.isError ? latest : null
+        if (target) openApkDownload(target.apkUrl, t)
       }}
     >
       <Text className="flex-1 text-[15px]">{t('检查更新')}</Text>

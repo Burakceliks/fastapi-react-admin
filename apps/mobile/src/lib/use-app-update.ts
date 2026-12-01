@@ -29,8 +29,10 @@ export function useAppUpdate({ auto }: { auto: boolean }) {
     queryKey: appUpdateKey,
     queryFn: async () => judge(CURRENT_VERSION, await fetchManifest((url, init) => fetch(url, init))),
     enabled: UPDATE_SUPPORTED && auto,
-    // 一次启动查一次就够了：切回前台不重查（默认的 refetchOnWindowFocus 会让它每次回前台都打一次 GitHub）
-    staleTime: Infinity,
+    // 切回前台不重查（默认的 refetchOnWindowFocus 会让它每次回前台都打一次 GitHub）。
+    // 🔴 但结果不能永远新鲜（#475）：App 在后台活几天，期间发了新版，设置页还一直显示旧的「v1.3.0 可下载」。
+    // 6 小时后再用到它（打开设置页那一行）会重查；点下载之前也先重查一次（`settings.tsx`）
+    staleTime: 6 * 60 * 60 * 1000,
     gcTime: Infinity,
     refetchOnWindowFocus: false,
     retry: 1,

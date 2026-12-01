@@ -7,7 +7,7 @@
  * 1. **`android/` 是 gitignore 的**（CNG：原生工程可再生，不进版本库）。
  *    不在的话先 `expo prebuild`。
  * 2. **`local.properties` 要指 SDK**，而它也不进版本库。
- * 3. 🔴 **`EXPO_PUBLIC_API_BASE` 必须在这里显式给成生产地址。**
+ * 3. 🔴 **`EXPO_PUBLIC_API_BASE` 必须显式给成 https 生产地址（不给直接退出，#475）。**
  *    那是**构建期替换的字符串** —— 不给的话默认值是
  *    `http://127.0.0.1:8088`（dev 的值），装到手机上第一个请求就连不上，
  *    而报错只说「连不上服务器」。App 里能改地址（设置 → 服务器），
@@ -23,8 +23,16 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ANDROID = path.join(ROOT, 'android')
 
-/** 生产站。设置屏可以改，这只是装上之后的默认值 */
-const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? 'https://fra.wubunan.com'
+/**
+ * 装上之后的默认后端（设置屏可以改）。🔴 必须显式给 `EXPO_PUBLIC_API_BASE`、而且是 https://（#475）：
+ * 原来缺省回落到本仓库维护者的生产站 —— fork 出去的人照着打包，员工的账号密码就发到了别人的服务器；
+ * 打出来的是正式包，不放开明文流量，http 的地址装上就连不上
+ */
+const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? ''
+if (!/^https:\/\//i.test(API_BASE)) {
+  console.error('先设 EXPO_PUBLIC_API_BASE=https://你的后端域名 再打包（正式包只能连 https）')
+  process.exit(1)
+}
 
 function sdkDir() {
   for (const d of [

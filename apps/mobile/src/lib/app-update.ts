@@ -79,6 +79,16 @@ export function resolveApkUrl(apk: string, manifestUrl: string): string {
   return dir + apk.replace(/^\.?\//, '')
 }
 
+/**
+ * 🔴 GitHub 的 `releases/latest/download/<文件>` 不固定在某个版本：它跳到**下载那一刻**的 latest（#475）。
+ * 清单里只写文件名（`admin-mobile-1.3.0.apk`），按默认清单地址拼出来正是这种地址 —— 查到 1.3.0 之后维护者又发了 1.4.0，
+ * 再点下载就跳到 1.4.0 那个 Release 里找 `admin-mobile-1.3.0.apk`，404，而 App 里什么错都没有（打开浏览器本身是成功的）。
+ * 所以 GitHub 的这种地址换成钉住清单版本的 `releases/download/v<版本>/<文件>`；自己服务器上的地址原样用
+ */
+export function pinToVersion(apkUrl: string, version: string): string {
+  return apkUrl.replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+\/releases)\/latest\/download\//i, `$1/download/v${version}/`)
+}
+
 /** 清单的形状不对就抛 —— 一份写坏的清单要报成「检查失败」，不能静默当成「没有新版」 */
 export function parseManifest(raw: unknown, manifestUrl: string): UpdateManifest {
   if (!raw || typeof raw !== 'object') throw new Error('更新清单不是 JSON 对象')
@@ -87,7 +97,7 @@ export function parseManifest(raw: unknown, manifestUrl: string): UpdateManifest
   if (typeof m.apk !== 'string' || !m.apk.trim()) throw new Error('更新清单里没有安装包地址')
   return {
     version: m.version.trim().replace(/^v/, ''),
-    apkUrl: resolveApkUrl(m.apk.trim(), manifestUrl),
+    apkUrl: pinToVersion(resolveApkUrl(m.apk.trim(), manifestUrl), m.version.trim().replace(/^v/, '')),
     size: typeof m.size === 'number' && m.size > 0 ? m.size : null,
   }
 }

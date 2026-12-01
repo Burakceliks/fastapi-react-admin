@@ -23,6 +23,7 @@ function load(relative: string, imports: Record<string, unknown>) {
   vm.runInNewContext(js, {
     exports,
     URL,
+    console,
     require: (name: string) => {
       assert.ok(name in imports, name)
       return imports[name]
@@ -111,8 +112,9 @@ function loadConfig(onDisk = "{}") {
     },
     "node:path": path,
     "@admin/platform/desktop/http-url": urlModule,
+    "./flags": load("../src/main/flags.ts", {}),
   }) as {
-    readConfig: () => { serverUrl: string }
+    readConfig: () => { serverUrl: string; autoUpdate: unknown; kiosk: unknown; autoLaunch: unknown }
     writeConfig: (patch: Record<string, unknown>) => { serverUrl: string }
   }
   return { config, written }
@@ -139,6 +141,15 @@ test("config.json 里手改坏的 serverUrl 读出来当没配，不交给渲染
     loadConfig(JSON.stringify({ serverUrl: "https://admin.example.com/" })).config.readConfig().serverUrl,
     "https://admin.example.com"
   )
+})
+
+test('config.json 里手写成字符串的开关读出来是真布尔（#475）：「"autoUpdate": "false"」关得掉定时更新', () => {
+  const cfg = loadConfig(JSON.stringify({ autoUpdate: "false", kiosk: "false", autoLaunch: "1" })).config.readConfig()
+  assert.equal(cfg.autoUpdate, false)
+  assert.equal(cfg.kiosk, false, '交给 BrowserWindow 的 kiosk 不能是字符串 "false"（truthy，会进 kiosk）')
+  assert.equal(cfg.autoLaunch, true)
+  // 认不出的退回默认值（autoUpdate 默认 true）
+  assert.equal(loadConfig(JSON.stringify({ autoUpdate: "maybe" })).config.readConfig().autoUpdate, true)
 })
 
 function loadIpcWithConfig(initial: string) {
