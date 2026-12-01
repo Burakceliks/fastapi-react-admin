@@ -8,7 +8,8 @@
  */
 
 const TRUE = new Set(['true', '1', 'yes', 'on'])
-const FALSE = new Set(['false', '0', 'no', 'off', ''])
+// 空串不算 false：清空一个值更像「没填、用默认」，当成关会把默认开着的自动更新悄悄关掉
+const FALSE = new Set(['false', '0', 'no', 'off'])
 
 /** 认得出就给布尔，认不出给 `undefined`（调用方据此退回默认值） */
 export function toFlag(raw: unknown): boolean | undefined {
