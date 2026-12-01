@@ -10,6 +10,7 @@ from backend.utils.dynamic_config import load_user_security_config
 from backend.utils.pattern_validate import is_has_letter, is_has_number, is_has_special_char
 
 password_hash = PasswordHash((BcryptHasher(),))
+BCRYPT_MAX_PASSWORD_BYTES = 72
 
 # 🔴 种子 SQL 里 admin / test 两个账号的密码 hash（明文都是 123456）。
 #
@@ -76,6 +77,8 @@ def password_verify(plain_password: str, hashed_password: str) -> bool:
     :param hashed_password: 哈希密码
     :return:
     """
+    if len(plain_password.encode('utf-8')) > BCRYPT_MAX_PASSWORD_BYTES:
+        return False
     return password_hash.verify(plain_password, hashed_password)
 
 
@@ -103,6 +106,11 @@ async def validate_password_strength(db: AsyncSession, new_password: str) -> Non
 
     if len(new_password) > settings.USER_PASSWORD_MAX_LENGTH:
         raise errors.RequestError(msg=t('error.password.max_length', max_length=settings.USER_PASSWORD_MAX_LENGTH))
+
+    if len(new_password.encode('utf-8')) > BCRYPT_MAX_PASSWORD_BYTES:
+        raise errors.RequestError(
+            msg=t('error.password.max_length', max_length=min(settings.USER_PASSWORD_MAX_LENGTH, BCRYPT_MAX_PASSWORD_BYTES))
+        )
 
     if not is_has_number(new_password):
         raise errors.RequestError(msg=t('error.password.needs_digit'))
