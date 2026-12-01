@@ -252,3 +252,10 @@ worker 里异常冲出 `deliver_pending`，同一批里排在后面的**别的�
 `a..b.com` / 64 字符标签 `getaddrinfo` 抛 `UnicodeEncodeError`；`:99999` 读 `port` 抛 `ValueError`）。
 `tests/test_webhooks.py` 新增 9 条（保存 4 种地址 400 · DNS 编码失败 2 种 · 发送时 InvalidURL 记一次尝试 · ping 不 500 · 一行抛异常不拖垮整批），
 撤掉修复后全红，恢复后全绿。SQL Server / MySQL 没跑。
+
+## 🔴 Webhook 投递总预算、端点公平与同步回看下限（#473）
+
+**症状**：`deliver_pending` 在默认队列无总时长上限，死端点会长时间占满 worker 阻塞 `health.heartbeat`，并且每轮按 id 从头扫描会让低 id 死端点饿死高 id 正常端点；`updated_since` 接近 `datetime.min` 时减回看窗口会抛 `OverflowError`（500）。
+**根因**：单轮投递未限制总预算与剩余超时，也未按端点轮询或熔断；`datetime.min` 在负 UTC 偏移下做 `astimezone` 仍会溢出。
+**修法**：保持 `open.webhook_deliver_pending` 在默认队列；`deliver_pending` 增加 60s 总预算并把剩余预算传给 `timeout_cap`，同批按 `webhook_id` 轮询且同一轮连续失败 2 次后跳过该端点；`_apply_sync_lookback` 改用 `1970-01-01 UTC` 下限。
+**实测证据**：`tests/test_sync_and_webhook_budget` 覆盖下限钳位与负偏移转换、轮询交错、预算截断以及死端点跳过。

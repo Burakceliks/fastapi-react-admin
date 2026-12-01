@@ -142,6 +142,24 @@ class CRUDOpenWebhookDelivery(DataScopedCRUD[OpenWebhookDelivery]):
         )
         return list((await db.scalars(stmt)).all())
 
+    async def due_targets(self, db: AsyncSession, *, after_id: int, limit: int, now: datetime) -> list[tuple[int, int]]:
+        stmt = (
+            select(OpenWebhookDelivery.id, OpenWebhookDelivery.webhook_id)
+            .where(
+                OpenWebhookDelivery.id > after_id,
+                or_(
+                    OpenWebhookDelivery.status == WebhookDeliveryStatus.pending.value,
+                    and_(
+                        OpenWebhookDelivery.status == WebhookDeliveryStatus.failed.value,
+                        OpenWebhookDelivery.next_attempt_time <= now,
+                    ),
+                ),
+            )
+            .order_by(OpenWebhookDelivery.id)
+            .limit(limit)
+        )
+        return [(int(row[0]), int(row[1])) for row in (await db.execute(stmt)).all()]
+
     async def claim(self, db: AsyncSession, pk: int, *, any_retryable: bool = False) -> bool:
         """抢占一行：判据是这一条 UPDATE 的 rowcount（同通知投递的 `claim`）。
 

@@ -24,7 +24,7 @@
 import base64
 import json
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, cast, func, or_, select
@@ -51,14 +51,21 @@ def decode_cursor(cursor: str) -> tuple[datetime, int]:
         raise OpenApiError(400, 'open.bad_cursor') from e
 
 
+SYNC_LOOKBACK_FLOOR = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def _apply_sync_lookback(updated_since: datetime, lookback_seconds: int) -> datetime:
+    floor = SYNC_LOOKBACK_FLOOR if updated_since.tzinfo is not None else SYNC_LOOKBACK_FLOOR.replace(tzinfo=None)
     seconds = max(0, lookback_seconds)
+    if updated_since <= floor:
+        return floor
     if seconds == 0:
         return updated_since
     try:
-        return updated_since - timedelta(seconds=seconds)
+        shifted = updated_since - timedelta(seconds=seconds)
     except OverflowError:
-        return datetime.min.replace(tzinfo=updated_since.tzinfo)
+        return floor
+    return max(shifted, floor)
 
 
 async def _sync(

@@ -25,7 +25,6 @@ from backend.plugin.workflow.service.ai_review_service import TASK_NAME as AI_RE
 #: 会跑很久的：导出（大表）· AI 预审（超时 300 秒）· 维护类清理（首次可能删几百万行，上限 1800 秒）
 LONG = {
     'export.run',
-    'open.webhook_deliver_pending',
     AI_REVIEW_TASK,
     'maintenance.prune_logs',
     'maintenance.prune_task_results',
@@ -37,6 +36,7 @@ LONG = {
 SHORT = {
     'health.heartbeat',
     'notification.deliver_pending',
+    'open.webhook_deliver_pending',
     'workflow.handle_timeouts',
     'notice.sync_inbox',
     'notification.send_daily_greeting',
