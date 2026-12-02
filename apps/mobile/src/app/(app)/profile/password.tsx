@@ -24,7 +24,9 @@ export default function ChangePasswordScreen() {
   const [done, setDone] = React.useState(false)
 
   const mismatch = confirm.length > 0 && newPassword !== confirm
-  const canSubmit = oldPassword.length > 0 && newPassword.length > 0 && !mismatch && !saving && !done
+  // 同网页端个人中心的 `sameAsOld`；服务端也拦（#471），这里只是不用提交一次才知道
+  const sameAsOld = newPassword.length > 0 && newPassword === oldPassword
+  const canSubmit = oldPassword.length > 0 && newPassword.length > 0 && !mismatch && !sameAsOld && !saving && !done
 
   async function submit() {
     if (!canSubmit) return
@@ -99,6 +101,11 @@ export default function ChangePasswordScreen() {
           {t('服务端有强度与历史密码校验，不合格会在提交时告诉你。')}
         </Text>
 
+        {sameAsOld ? (
+          <Text className="text-destructive px-5 text-sm" testID="password-same-as-old">
+            {t('新密码不能与当前密码相同')}
+          </Text>
+        ) : null}
         {mismatch ? <Text className="text-destructive px-5 text-sm">{t('两次输入的新密码不一致')}</Text> : null}
         {error ? (
           <Text className="text-destructive px-5 text-sm" testID="password-error">

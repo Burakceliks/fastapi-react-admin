@@ -23,3 +23,10 @@
  * 打成 APK 之后就改不了了。
  */
 export const API_BASE_DEFAULT = process.env.EXPO_PUBLIC_API_BASE ?? 'http://127.0.0.1:8088'
+
+/**
+ * 这个包能不能连 `http://` 的服务器（#475）。开发包（Metro）能；正式包不放开明文流量，连不了 ——
+ * 只有放开了明文的测试包（`mobile-e2e.yml` 改清单的同时设 `EXPO_PUBLIC_ALLOW_HTTP=1`）例外。
+ * 🔴 两边要一致：清单放开了明文、这里却不认，测试包连不上 CI 的 http 后端；反过来，这里认了、清单没放开，就是那句笼统的「连不上」
+ */
+export const ALLOW_HTTP = __DEV__ || process.env.EXPO_PUBLIC_ALLOW_HTTP === '1'

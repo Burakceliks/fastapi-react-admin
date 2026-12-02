@@ -10,6 +10,7 @@ from backend.utils.dynamic_config import load_user_security_config
 from backend.utils.pattern_validate import is_has_letter, is_has_number, is_has_special_char
 
 password_hash = PasswordHash((BcryptHasher(),))
+BCRYPT_MAX_PASSWORD_BYTES = 72
 
 # 🔴 种子 SQL 里 admin / test 两个账号的密码 hash（明文都是 123456）。
 #
@@ -76,6 +77,8 @@ def password_verify(plain_password: str, hashed_password: str) -> bool:
     :param hashed_password: 哈希密码
     :return:
     """
+    if len(plain_password.encode('utf-8')) > BCRYPT_MAX_PASSWORD_BYTES:
+        return False
     return password_hash.verify(plain_password, hashed_password)
 
 
@@ -104,6 +107,10 @@ async def validate_password_strength(db: AsyncSession, new_password: str) -> Non
     if len(new_password) > settings.USER_PASSWORD_MAX_LENGTH:
         raise errors.RequestError(msg=t('error.password.max_length', max_length=settings.USER_PASSWORD_MAX_LENGTH))
 
+    if len(new_password.encode('utf-8')) > BCRYPT_MAX_PASSWORD_BYTES:
+        # 按字节说，不按字符：27 个汉字（81 字节）被拒时，「最多 32 个字符」会让人数半天也对不上
+        raise errors.RequestError(msg=t('error.password.max_bytes', max_bytes=BCRYPT_MAX_PASSWORD_BYTES))
+
     if not is_has_number(new_password):
         raise errors.RequestError(msg=t('error.password.needs_digit'))
 
@@ -114,7 +121,9 @@ async def validate_password_strength(db: AsyncSession, new_password: str) -> Non
         raise errors.RequestError(msg=t('error.password.needs_special_char'))
 
 
-async def validate_new_password(db: AsyncSession, user_id: int, new_password: str) -> None:
+async def validate_new_password(
+    db: AsyncSession, user_id: int, new_password: str, *, current_hash: str | None = None
+) -> None:
     """
     验证新密码：强度 + 历史复用，给「用户已存在」的改密/重置密码场景用。
     新建用户场景（没有 `user_id`）请直接调 `validate_password_strength()`。
@@ -122,9 +131,16 @@ async def validate_new_password(db: AsyncSession, user_id: int, new_password: st
     :param db: 数据库会话
     :param user_id: 用户ID
     :param new_password: 新密码
+    :param current_hash: 当前在用的密码 hash（没有密码的账号传 None）
     :return:
     """
     await validate_password_strength(db, new_password)
+
+    # 🔴 历史表只存**被换掉**的密码，当前在用的那个要等下次被换掉才进去（#471）。不单独比它的话，
+    # 新密码 = 当前密码会放行、还刷新改密时间 —— 等于给快过期的密码「续期」一次。
+    # 网页端前端拦着，移动端和直接调接口拦不住
+    if current_hash and password_verify(new_password, current_hash):
+        raise errors.RequestError(msg=t('error.password.same_as_current'))
 
     password_history = await user_password_history_dao.get_by_user_id(db, user_id)
 

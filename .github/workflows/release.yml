@@ -140,7 +140,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -277,7 +277,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -317,19 +317,45 @@ jobs:
       # - 后端默认地址：装上之后能在「设置 → 服务器」里改，这只是默认值（同 apps/mobile/scripts/apk.mjs）
       # - 更新清单：默认指向**跑这条流水线的仓库**自己的 Release —— fork 出去的仓库不会去查上游的版本
       #   （App 源码里写死的默认值是本仓库的；这里按 github.repository 覆盖）
+      # 🔴 后端默认地址只有**本仓库**能回落到 fra.wubunan.com（#475）：fork 出去漏配 MOBILE_API_BASE 的话，
+      # 发给员工的 App 会把账号密码发到上游的站点（域名哪天过期被抢注就更糟），所以 fork 没配就直接失败。
+      # 两个地址都必须是 https://：正式包不放开明文流量，http 的地址装上就连不上，而 App 里只报一句「连不上」
+      - name: 后端 / 更新清单地址
+        id: mobile-urls
+        env:
+          API_BASE: ${{ vars.MOBILE_API_BASE }}
+          MANIFEST_URL: ${{ vars.MOBILE_UPDATE_MANIFEST_URL || format('https://github.com/{0}/releases/latest/download/latest-android.json', github.repository) }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$API_BASE" ]; then
+            if [ "$REPO" != "yile2020/fastapi-react-admin" ]; then
+              echo "::error::没配仓库变量 MOBILE_API_BASE —— fork 出去的仓库要在 Settings → Variables 里填自己后端的 https 地址"
+              exit 1
+            fi
+            API_BASE=https://fra.wubunan.com
+          fi
+          for url in "$API_BASE" "$MANIFEST_URL"; do
+            case "$url" in
+              https://*) ;;
+              *) echo "::error::$url 不是 https:// 地址 —— 正式包不放开明文 HTTP，装上就连不上"; exit 1 ;;
+            esac
+          done
+          echo "api_base=$API_BASE" >> "$GITHUB_OUTPUT"
+          echo "manifest_url=$MANIFEST_URL" >> "$GITHUB_OUTPUT"
+
       - name: expo prebuild
         working-directory: apps/mobile
         env:
-          EXPO_PUBLIC_API_BASE: ${{ vars.MOBILE_API_BASE || 'https://fra.wubunan.com' }}
-          EXPO_PUBLIC_UPDATE_MANIFEST_URL: ${{ vars.MOBILE_UPDATE_MANIFEST_URL || format('https://github.com/{0}/releases/latest/download/latest-android.json', github.repository) }}
+          EXPO_PUBLIC_API_BASE: ${{ steps.mobile-urls.outputs.api_base }}
+          EXPO_PUBLIC_UPDATE_MANIFEST_URL: ${{ steps.mobile-urls.outputs.manifest_url }}
         run: pnpm exec expo prebuild --platform android --no-install
 
       # 只出两个 ARM 架构：x86 只有模拟器用，四个全带安装包大一倍
       - name: assembleRelease
         working-directory: apps/mobile/android
         env:
-          EXPO_PUBLIC_API_BASE: ${{ vars.MOBILE_API_BASE || 'https://fra.wubunan.com' }}
-          EXPO_PUBLIC_UPDATE_MANIFEST_URL: ${{ vars.MOBILE_UPDATE_MANIFEST_URL || format('https://github.com/{0}/releases/latest/download/latest-android.json', github.repository) }}
+          EXPO_PUBLIC_API_BASE: ${{ steps.mobile-urls.outputs.api_base }}
+          EXPO_PUBLIC_UPDATE_MANIFEST_URL: ${{ steps.mobile-urls.outputs.manifest_url }}
         run: |
           ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --console=plain
           ./gradlew --stop

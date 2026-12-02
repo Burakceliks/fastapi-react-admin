@@ -42,7 +42,7 @@ class _WriteChecked(ConfigSchemaBase):
         `backend/utils/dynamic_config.py: DYNAMIC_INT_BOUNDS`。
         """
         problem = (
-            check_dynamic_int_bounds(self.key, self.value)
+            check_dynamic_int_bounds(self.key, self.value, for_write=True)
             or check_dynamic_choice(self.key, self.value)
             or check_dynamic_dependency(self.key, self.value)
         )

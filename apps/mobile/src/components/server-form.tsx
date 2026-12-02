@@ -9,10 +9,10 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
 import { Text } from '@/components/ui/text'
-import { API_BASE_DEFAULT } from '@/lib/config'
+import { ALLOW_HTTP, API_BASE_DEFAULT } from '@/lib/config'
 import { useServer } from '@/lib/server'
 import { PROBE_TIMEOUT_MS, probeThenSwitch } from '@/lib/server-probe'
-import { serverBaseUrl } from '@/lib/server-url'
+import { blockedAsCleartext, serverBaseUrl } from '@/lib/server-url'
 import { useSession } from '@/lib/session'
 
 /**
@@ -51,7 +51,8 @@ export function ServerForm({ onDone, signedIn = false }: { onDone?: () => void; 
   }, [])
 
   const normalized = serverBaseUrl(value)
-  const changed = normalized !== null && normalized !== base
+  const cleartext = normalized !== null && blockedAsCleartext(normalized, ALLOW_HTTP)
+  const changed = normalized !== null && normalized !== base && !cleartext
 
   async function save() {
     if (!normalized || busy.current || !cancel.current) return
@@ -134,6 +135,12 @@ export function ServerForm({ onDone, signedIn = false }: { onDone?: () => void; 
       <Text className="text-muted-foreground px-5 text-xs leading-5">
         {t('要带协议（https://）。生产必须是域名 + HTTPS —— 证书是签给域名的，走 IP 会 TLS 失败，而 RN 报的只是一句笼统的「连不上」。')}
       </Text>
+
+      {cleartext ? (
+        <Text className="text-destructive px-5 text-xs leading-5" testID="server-cleartext">
+          {t('正式版只能连 https:// 的服务器：系统不许这个 App 走明文 HTTP')}
+        </Text>
+      ) : null}
 
       {value.trim() && !normalized ? (
         <Text className="text-destructive px-5 text-xs leading-5" testID="server-invalid">

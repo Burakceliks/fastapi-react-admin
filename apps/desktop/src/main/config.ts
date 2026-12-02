@@ -5,6 +5,8 @@ import path from "node:path"
 import type { DesktopConfig } from "@admin/platform/desktop/contract"
 import { serverBaseUrl } from "@admin/platform/desktop/http-url"
 
+import { FLAG_KEYS, toFlag } from "./flags"
+
 /**
  * 运行期配置。落在 `app.getPath('userData')/config.json`。
  *
@@ -37,6 +39,15 @@ function normalize(patch: Partial<DesktopConfig>): Partial<DesktopConfig> {
   const out: Partial<DesktopConfig> = { ...patch }
   if (typeof out.serverUrl === "string") out.serverUrl = serverBaseUrl(out.serverUrl) ?? ""
   if (typeof out.updateUrl === "string") out.updateUrl = out.updateUrl.trim().replace(/\/+$/, "")
+  // 三个开关转成真正的布尔（#475，见 `flags.ts`）；认不出的删掉，退回默认值，并留一句日志
+  for (const key of FLAG_KEYS) {
+    if (!(key in out)) continue
+    const flag = toFlag(out[key])
+    if (flag === undefined) {
+      console.warn(`[desktop] config.json 的 ${key} 不是布尔值（${JSON.stringify(out[key])}），按默认值处理`)
+      delete out[key]
+    } else out[key] = flag
+  }
   return out
 }
 

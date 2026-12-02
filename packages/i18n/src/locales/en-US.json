@@ -2078,6 +2078,7 @@
   "正在连…": "Connecting",
   "正在预审，通常几十秒内出结果": "Pre-reviewing — usually done within a minute",
   "正常": "Enabled",
+  "正式版只能连 https:// 的服务器：系统不许这个 App 走明文 HTTP": "Release builds can only connect to https:// servers: the system does not allow this app to use plain HTTP",
   "正文": "Body",
   "正文里的图片是公开文件，不登录也能打开；保密材料请放进下面的附件。": "Images in the body are public files that anyone can open without signing in. Put confidential material in the attachments below.",
   "此刻": "Now",
