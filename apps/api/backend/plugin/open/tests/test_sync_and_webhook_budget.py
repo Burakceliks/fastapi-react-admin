@@ -37,18 +37,20 @@ def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.MonkeyPatch
         yield object()
 
     class FakeSessionFactory:
-        def __call__(self):
+        def __call__(self) -> object:
             return fake_session()
 
-        def begin(self):
+        def begin(self) -> object:
             return fake_session()
 
     async def fake_reclaim(*_a, **_kw):
+        await asyncio.sleep(0)
         return 0
 
     batches = [[(1, 10), (2, 10), (3, 10), (4, 10)], []]
 
     async def fake_due_targets(*_a, **_kw):
+        await asyncio.sleep(0)
         return batches.pop(0) if batches else []
 
     delivered: list[int] = []
@@ -75,24 +77,27 @@ def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeypatch: 
         yield object()
 
     class FakeSessionFactory:
-        def __call__(self):
+        def __call__(self) -> object:
             return fake_session()
 
-        def begin(self):
+        def begin(self) -> object:
             return fake_session()
 
     async def fake_reclaim(*_a, **_kw):
+        await asyncio.sleep(0)
         return 0
 
     batches = [[(1, 10), (2, 10), (3, 10), (4, 10), (5, 20), (6, 20)], []]
 
     async def fake_due_targets(*_a, **_kw):
+        await asyncio.sleep(0)
         return batches.pop(0) if batches else []
 
     attempted: list[int] = []
 
     async def fake_deliver_one(pk: int, *, timeout_cap: float | None = None):
         _ = timeout_cap
+        await asyncio.sleep(0)
         attempted.append(pk)
         return 'failed' if pk <= 4 else 'succeeded'
 

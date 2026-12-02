@@ -285,9 +285,7 @@ def _settle_values(result: AttemptResult, *, attempts: int, is_ping: bool) -> di
     return values
 
 
-async def deliver_one(
-    pk: int, *, now_even_if_not_due: bool = False, timeout_cap: float | None = None
-) -> str | None:
+async def deliver_one(pk: int, *, now_even_if_not_due: bool = False, timeout_cap: float | None = None) -> str | None:
     """抢一行、发、落终态。返回新状态（没抢到返回 None）"""
     async with async_db_session.begin() as db:
         if not await open_webhook_delivery_dao.claim(db, pk, any_retryable=now_even_if_not_due):
@@ -441,6 +439,34 @@ def _interleave_by_webhook(rows: list[tuple[int, int]]) -> list[tuple[int, int]]
     return ordered
 
 
+async def _deliver_batch(
+    rows: list[tuple[int, int]],
+    deadline: float,
+    failed_by_webhook: dict[int, int],
+    stats: dict[str, int],
+) -> bool:
+    for pk, webhook_id in _interleave_by_webhook(rows):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        if failed_by_webhook.get(webhook_id, 0) >= MAX_ENDPOINT_FAILURES_PER_RUN:
+            stats['skipped_unhealthy_endpoint'] = stats.get('skipped_unhealthy_endpoint', 0) + 1
+            continue
+        try:
+            status = await deliver_one(pk, timeout_cap=remaining)
+        except Exception as e:
+            # 一行出错不能让同一批里排在后面的（别的应用的）投递这一轮都不发（#396）
+            log.error(f'Webhook 投递 {pk} 处理失败：{e!r}')
+            status = 'error'
+        if status in (WebhookDeliveryStatus.failed.value, 'error'):
+            failed_by_webhook[webhook_id] = failed_by_webhook.get(webhook_id, 0) + 1
+        elif status == WebhookDeliveryStatus.succeeded.value:
+            failed_by_webhook.pop(webhook_id, None)
+        key = status or 'skipped_by_other_worker'
+        stats[key] = stats.get(key, 0) + 1
+    return False
+
+
 async def deliver_pending(time_budget_seconds: float = DELIVER_PENDING_TIME_BUDGET_SECONDS) -> dict[str, int]:
     stats: dict[str, int] = {}
     deadline = time.monotonic() + max(0.0, time_budget_seconds)
@@ -456,36 +482,14 @@ async def deliver_pending(time_budget_seconds: float = DELIVER_PENDING_TIME_BUDG
     last_id = 0
     batch = max(1, settings.OPEN_WEBHOOK_DELIVERY_BATCH)
     failed_by_webhook: dict[int, int] = {}
-    budget_reached = False
-    while not budget_reached:
-        if time.monotonic() >= deadline:
-            break
+    while time.monotonic() < deadline:
         async with async_db_session() as db:
             rows = await open_webhook_delivery_dao.due_targets(db, after_id=last_id, limit=batch, now=timezone.now())
         if not rows:
             break
         last_id = rows[-1][0]
-        for pk, webhook_id in _interleave_by_webhook(rows):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                budget_reached = True
-                break
-            if failed_by_webhook.get(webhook_id, 0) >= MAX_ENDPOINT_FAILURES_PER_RUN:
-                stats['skipped_unhealthy_endpoint'] = stats.get('skipped_unhealthy_endpoint', 0) + 1
-                continue
-            try:
-                status = await deliver_one(pk, timeout_cap=remaining)
-            except Exception as e:
-                # 一行出错不能让同一批里排在后面的（别的应用的）投递这一轮都不发（#396）
-                log.error(f'Webhook 投递 {pk} 处理失败：{e!r}')
-                status = 'error'
-            if status in (WebhookDeliveryStatus.failed.value, 'error'):
-                failed_by_webhook[webhook_id] = failed_by_webhook.get(webhook_id, 0) + 1
-            elif status == WebhookDeliveryStatus.succeeded.value:
-                failed_by_webhook.pop(webhook_id, None)
-            key = status or 'skipped_by_other_worker'
-            stats[key] = stats.get(key, 0) + 1
-        if len(rows) < batch:
+        budget_reached = await _deliver_batch(rows, deadline, failed_by_webhook, stats)
+        if budget_reached or len(rows) < batch:
             break
     return stats
 

@@ -142,9 +142,7 @@ class CRUDOpenWebhookDelivery(DataScopedCRUD[OpenWebhookDelivery]):
         )
         return list((await db.scalars(stmt)).all())
 
-    async def due_targets(
-        self, db: AsyncSession, *, after_id: int, limit: int, now: datetime
-    ) -> list[tuple[int, int]]:
+    async def due_targets(self, db: AsyncSession, *, after_id: int, limit: int, now: datetime) -> list[tuple[int, int]]:
         stmt = (
             select(OpenWebhookDelivery.id, OpenWebhookDelivery.webhook_id)
             .where(
