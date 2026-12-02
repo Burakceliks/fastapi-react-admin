@@ -1,6 +1,8 @@
 import asyncio
+
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta, timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
+from datetime import timezone as dt_timezone
 
 import pytest
 
@@ -29,8 +31,7 @@ def test_interleave_by_webhook_round_robins_endpoints() -> None:
     assert webhook_delivery._interleave_by_webhook(rows) == [(1, 10), (4, 20), (2, 10), (5, 20), (3, 10)]
 
 
-@pytest.mark.asyncio
-async def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     @asynccontextmanager
     async def fake_session():
         yield object()
@@ -53,6 +54,7 @@ async def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.Monke
     delivered: list[int] = []
 
     async def fake_deliver_one(pk: int, *, timeout_cap: float | None = None):
+        _ = timeout_cap
         delivered.append(pk)
         await asyncio.sleep(0.06)
         return 'succeeded'
@@ -62,13 +64,12 @@ async def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.Monke
     monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'due_targets', fake_due_targets)
     monkeypatch.setattr(webhook_delivery, 'deliver_one', fake_deliver_one)
 
-    stats = await webhook_delivery.deliver_pending(time_budget_seconds=0.1)
+    stats = asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=0.1))
     assert len(delivered) < 4
     assert stats.get('succeeded') == len(delivered)
 
 
-@pytest.mark.asyncio
-async def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeypatch: pytest.MonkeyPatch) -> None:
     @asynccontextmanager
     async def fake_session():
         yield object()
@@ -91,6 +92,7 @@ async def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeyp
     attempted: list[int] = []
 
     async def fake_deliver_one(pk: int, *, timeout_cap: float | None = None):
+        _ = timeout_cap
         attempted.append(pk)
         return 'failed' if pk <= 4 else 'succeeded'
 
@@ -99,8 +101,9 @@ async def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeyp
     monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'due_targets', fake_due_targets)
     monkeypatch.setattr(webhook_delivery, 'deliver_one', fake_deliver_one)
 
-    stats = await webhook_delivery.deliver_pending(time_budget_seconds=5.0)
-    assert 5 in attempted and 6 in attempted
+    stats = asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=5.0))
+    assert 5 in attempted
+    assert 6 in attempted
     assert stats.get('succeeded') == 2
     assert stats.get('failed') == 2
     assert stats.get('skipped_unhealthy_endpoint') == 2
