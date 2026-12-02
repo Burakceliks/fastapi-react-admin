@@ -298,7 +298,7 @@ class UserService:
         if not user:
             raise errors.NotFoundError(msg=t('error.user.not_found'))
 
-        await validate_new_password(db, user.id, password)
+        await validate_new_password(db, user.id, password, current_hash=user.password)
         # 🔴 **旧 hash 必须在改之前抓住。** `user` 和 `reset_password` 动的是
         # **同一个 ORM 实例**，改完之后 `user.password` 已经是新 hash 了 ——
         # 于是历史表里存进去的是「刚设的那个密码」，而不是被换掉的那个。
@@ -528,7 +528,7 @@ class UserService:
         if obj.new_password != obj.confirm_password:
             raise errors.RequestError(msg=t('error.user.password_mismatch'))
 
-        await validate_new_password(db, user_id, obj.new_password)
+        await validate_new_password(db, user_id, obj.new_password, current_hash=user.password)
         # 旧 hash 要在改之前抓住 —— 理由同 `reset_password`（同一个 ORM 实例）
         previous_password = user.password
         # 复杂度等校验都过了才占凭据（被拒不用重跑一遍第三方授权）。🔴 只占不删，提交成功之后才删（#437）：

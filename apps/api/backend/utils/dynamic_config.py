@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.log import log
 from backend.common.secret_keys import is_secret_key_name
-from backend.core.conf import settings
+from backend.core.conf import PROD_PASSWORD_MIN_LENGTH, settings
 from backend.plugin.core import check_plugin_installed
 from backend.utils.serializers import select_list_serialize
 
@@ -203,12 +203,13 @@ def check_dynamic_choice(key: str, raw: str) -> str | None:
     return f'{key} 只能是 {" / ".join(choices)}，收到 {raw!r}'
 
 
-def check_dynamic_int_bounds(key: str, raw: str) -> str | None:
+def check_dynamic_int_bounds(key: str, raw: str, *, for_write: bool = False) -> str | None:
     """校验一个动态配置值是否在合法范围内
 
     :param key: 配置键名。不在 `DYNAMIC_INT_BOUNDS` 里的键直接放过 ——
         写成「表里没有就拒绝」会让所有非数值配置一起失效
     :param raw: 界面传上来的原始字符串值
+    :param for_write: 写入侧（schema）传 True。prod 的密码最短长度下限只在写入时收紧
     :return: 不合格时返回**给人看的**原因，合格返回 None
     """
     bounds = DYNAMIC_INT_BOUNDS.get(key)
@@ -216,6 +217,11 @@ def check_dynamic_int_bounds(key: str, raw: str) -> str | None:
         return None
 
     low, high = bounds
+    if for_write and key == 'USER_PASSWORD_MIN_LENGTH' and settings.ENVIRONMENT == 'prod':
+        # prod 不许在参数配置页把最短长度调到 8 以下（#471）。🔴 只在写入侧收紧：读取侧（`load_config`）也调这个函数，
+        # 那里收紧的话，已上线库里种子的 '6' 每次登录都被判越界、记一条 ERROR，生效值还回落成 `.env` 而不是 8。
+        # 读取侧的下限由 `load_user_security_config` 静默兜
+        low = max(low, PROD_PASSWORD_MIN_LENGTH)
     try:
         value = int(raw)
     except (TypeError, ValueError):
@@ -250,6 +256,11 @@ async def load_user_security_config(db: AsyncSession) -> None:
         log.error(f'参数配置 {problem}，两项都回落到默认值')
         settings.USER_PASSWORD_MIN_LENGTH = _ENV_DEFAULTS.USER_PASSWORD_MIN_LENGTH
         settings.USER_PASSWORD_MAX_LENGTH = _ENV_DEFAULTS.USER_PASSWORD_MAX_LENGTH
+    # 🔴 prod 的下限在这里兜，不靠启动检查（#471）：启动检查只看 `.env`，而这里刚把参数配置表里的值写进 settings ——
+    # 种子是 '6'，写入侧闸门上线前存进去的可能更小。比下限松的一律按下限算，比它严的照用
+    if settings.ENVIRONMENT == 'prod' and settings.USER_PASSWORD_MIN_LENGTH < PROD_PASSWORD_MIN_LENGTH:
+        settings.USER_PASSWORD_MIN_LENGTH = PROD_PASSWORD_MIN_LENGTH
+        settings.USER_PASSWORD_MAX_LENGTH = max(settings.USER_PASSWORD_MAX_LENGTH, PROD_PASSWORD_MIN_LENGTH)
 
 
 #: 有大小关系的一对配置：(下限键, 上限键)。各自的范围在 `DYNAMIC_INT_BOUNDS`，这里只管两者之间

@@ -233,6 +233,7 @@ error:
     needs_letter: 密码必须包含字母
     needs_special_char: 密码必须包含特殊字符（如：!@#$%）
     reused: 新密码不能与最近 {count} 次使用的密码相同
+    same_as_current: 新密码不能与当前密码相同
   plugin:
     already_installed: 此插件已安装
     archive_invalid_content: 插件压缩包内容非法

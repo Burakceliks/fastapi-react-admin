@@ -232,6 +232,7 @@ error:
     needs_letter: Password must contain a letter
     needs_special_char: Password must contain a special character (e.g. !@#$%)
     reused: The new password must differ from your last {count} passwords
+    same_as_current: The new password must differ from the current one
   plugin:
     already_installed: This plugin is already installed
     archive_invalid_content: Invalid plugin archive content
