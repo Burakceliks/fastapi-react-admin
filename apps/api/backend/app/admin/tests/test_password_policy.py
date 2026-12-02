@@ -52,15 +52,51 @@ def test_dev_runtime_min_length_follows_config(monkeypatch: pytest.MonkeyPatch) 
 
 def test_prod_rejects_writing_min_length_below_8(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, 'ENVIRONMENT', 'prod')
-    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MIN_LENGTH', '6')
-    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MIN_LENGTH', '8') is None
+    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MIN_LENGTH', '6', for_write=True)
+    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MIN_LENGTH', '8', for_write=True) is None
     # 只收紧这一个键，别的键的下界不动
-    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MAX_LENGTH', '6') is None
+    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MAX_LENGTH', '6', for_write=True) is None
+    # 读取侧不收紧：收紧了就是每次登录一条「越界」ERROR（评审抓到的）
+    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MIN_LENGTH', '6') is None
+
+
+def test_the_config_schema_applies_the_prod_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """写入走的是 schema 校验，确认它真的带上了 `for_write`"""
+    from pydantic import ValidationError
+
+    from backend.plugin.config.schema.config import UpdateConfigParam
+
+    monkeypatch.setattr(settings, 'ENVIRONMENT', 'prod')
+    base = {'name': '密码最小长度', 'type': 'USER_SECURITY', 'key': 'USER_PASSWORD_MIN_LENGTH', 'is_frontend': False}
+    with pytest.raises(ValidationError):
+        UpdateConfigParam(**base, value='6')
+    UpdateConfigParam(**base, value='8')
+
+
+def test_prod_seeded_6_is_raised_silently_through_the_real_loader(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """不打桩 `load_config`，只打桩它取数的 `config_service.get_all`：种子那一行原样进来"""
+    from backend.plugin.config.service.config_service import config_service
+
+    async def seeded(*_a: object, **_kw: object) -> list[dict[str, str]]:
+        await asyncio.sleep(0)
+        return [{'key': 'USER_PASSWORD_MIN_LENGTH', 'value': '6'}, {'key': 'USER_PASSWORD_MAX_LENGTH', 'value': '32'}]
+
+    monkeypatch.setattr(config_service, 'get_all', seeded)
+    monkeypatch.setattr(settings, 'ENVIRONMENT', 'prod')
+    monkeypatch.setattr(settings, 'USER_PASSWORD_MIN_LENGTH', 10)
+    monkeypatch.setattr(settings, 'USER_PASSWORD_MAX_LENGTH', 32)
+    errors_logged: list[str] = []
+    monkeypatch.setattr(dynamic_config.log, 'error', lambda msg, *a, **kw: errors_logged.append(str(msg)))
+    asyncio.run(dynamic_config.load_user_security_config(None))
+    assert settings.USER_PASSWORD_MIN_LENGTH == 8
+    assert errors_logged == []
 
 
 def test_dev_still_allows_short_min_length(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, 'ENVIRONMENT', 'dev')
-    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MIN_LENGTH', '6') is None
+    assert dynamic_config.check_dynamic_int_bounds('USER_PASSWORD_MIN_LENGTH', '6', for_write=True) is None
 
 
 # ---------- 第 3 条：新密码不能等于当前密码 ----------

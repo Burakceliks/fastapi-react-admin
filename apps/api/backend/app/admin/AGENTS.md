@@ -479,13 +479,16 @@ PostgreSQL 上 1 条 `test_mfa.py` 的并发用例整套跑时红过一次，单
 
 | 症状 | 根因 | 修法 |
 |---|---|---|
-| `.env` 设了 8、prod 启动检查也过了，实际生效的最短长度是 6；超管在参数配置页还能改成 1 | 启动检查（`check_production_settings`）只看 `.env`；而每次校验密码前 `load_user_security_config` 都把参数配置表的值写回 settings，三个方言的种子都是 `'6'`，写入侧下界是 1 | `core/conf.py: PROD_PASSWORD_MIN_LENGTH`（8）一处定义：读取侧在 prod 下比它松的按它算、写入侧（`check_dynamic_int_bounds`）在 prod 下把这个键的下界抬到它。dev 不变，种子不改 |
+| `.env` 设了 8、prod 启动检查也过了，实际生效的最短长度是 6；超管在参数配置页还能改成 1 | 启动检查（`check_production_settings`）只看 `.env`；而每次校验密码前 `load_user_security_config` 都把参数配置表的值写回 settings，三个方言的种子都是 `'6'`，写入侧下界是 1 | `core/conf.py: PROD_PASSWORD_MIN_LENGTH`（8）一处定义：读取侧（`load_user_security_config`）在 prod 下比它松的静默按它算、写入侧（`check_dynamic_int_bounds(..., for_write=True)`，只有 schema 传）在 prod 下把这个键的下界抬到它。dev 不变，种子不改 |
 | 新密码 = 当前密码时改密 / 重置都成功，还刷新了改密时间（等于给快过期的密码「续期」一次）。网页端前端拦着，移动端和直接调接口拦不住 | 「不许复用最近 N 个」只查 `sys_user_password_history`，而当前在用的那个要等下次被换掉才进历史 | `validate_new_password(..., current_hash=user.password)` 先和当前 hash 比，两个调用点（`reset_password` / `update_password`）都传；移动端改密页补同样的前端提示 |
 
 ⚠️ 已经在 prod 跑着的库，参数配置页上那一行仍显示种子的 `6`，实际按 8 生效；保存时会被拦下，要改成 ≥ 8 才存得进去。
+🔴 **prod 下限只能加在写入侧**：`check_dynamic_int_bounds` 读写共用，读取侧的 `load_config` 也拿它卡范围。第一版读写一起收紧，
+已上线库里的 `'6'` 每次登录（`check_password_expiry_status` 也会加载这组配置）都被判越界、记一条 ERROR，生效值还回落成 `.env` 的值，
+那段兜底成了死代码（评审抓到的）。所以加了 `for_write` 参数，只有 schema 传。
 没有改种子：测试和 E2E 里大量 6 位密码、dev 也没理由跟着收紧。
 
-**实测证据**（2026-12-02）：`tests/test_password_policy.py` 8 条（只打桩读表 / 写库，不碰数据库）。修之前 5 条红：prod 生效值 `assert 6 == 8`、
+**实测证据**（2026-12-02）：`tests/test_password_policy.py` 10 条（只打桩取数 / 写库，不碰数据库；读取侧那条走真实的 `load_config`，只打桩 `config_service.get_all`）。修之前 5 条红：prod 生效值 `assert 6 == 8`、
 写入侧 `check_dynamic_int_bounds(..., '6')` 返回 None、改密 / 重置在新旧相同时一路走到了写库（桩抛出 `stop after write`）；dev 和「换新密码照常写库」两条对照组绿。
-变异各自只打红一条：`update_password` 不传 `current_hash` · 写入侧不抬下界 · 读取侧不兜底。
+变异各自打红：`update_password` 不传 `current_hash` · 写入侧不抬下界 · 读取侧不兜底 · schema 不传 `for_write` · 读取侧也收紧（红在「不该记 ERROR」，日志原文同上）。
 回归：密码 / 动态配置 / 登录事件 / 改密 / 认证 / 导入 / 用户快照 / prod 配置检查 / i18n 共 119 条，PostgreSQL 私有库全绿。**没验过**：移动端真机上那条提示（只过了 typecheck 和 lint）。

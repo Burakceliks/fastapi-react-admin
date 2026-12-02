@@ -203,12 +203,13 @@ def check_dynamic_choice(key: str, raw: str) -> str | None:
     return f'{key} 只能是 {" / ".join(choices)}，收到 {raw!r}'
 
 
-def check_dynamic_int_bounds(key: str, raw: str) -> str | None:
+def check_dynamic_int_bounds(key: str, raw: str, *, for_write: bool = False) -> str | None:
     """校验一个动态配置值是否在合法范围内
 
     :param key: 配置键名。不在 `DYNAMIC_INT_BOUNDS` 里的键直接放过 ——
         写成「表里没有就拒绝」会让所有非数值配置一起失效
     :param raw: 界面传上来的原始字符串值
+    :param for_write: 写入侧（schema）传 True。prod 的密码最短长度下限只在写入时收紧
     :return: 不合格时返回**给人看的**原因，合格返回 None
     """
     bounds = DYNAMIC_INT_BOUNDS.get(key)
@@ -216,8 +217,10 @@ def check_dynamic_int_bounds(key: str, raw: str) -> str | None:
         return None
 
     low, high = bounds
-    if key == 'USER_PASSWORD_MIN_LENGTH' and settings.ENVIRONMENT == 'prod':
-        # prod 不许在参数配置页把最短长度调到 8 以下（#471）；读取侧另有兜底，挡的是「页面上写着 6、实际按 8」这种不一致
+    if for_write and key == 'USER_PASSWORD_MIN_LENGTH' and settings.ENVIRONMENT == 'prod':
+        # prod 不许在参数配置页把最短长度调到 8 以下（#471）。🔴 只在写入侧收紧：读取侧（`load_config`）也调这个函数，
+        # 那里收紧的话，已上线库里种子的 '6' 每次登录都被判越界、记一条 ERROR，生效值还回落成 `.env` 而不是 8。
+        # 读取侧的下限由 `load_user_security_config` 静默兜
         low = max(low, PROD_PASSWORD_MIN_LENGTH)
     try:
         value = int(raw)
