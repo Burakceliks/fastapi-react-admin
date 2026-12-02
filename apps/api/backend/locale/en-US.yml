@@ -225,6 +225,7 @@ error:
     webhook_scope_missing: 'Grant the app "{scopes}" before subscribing to: {events}'
     webhook_url_invalid: 'Webhook URL is not usable: {reason}'
   password:
+    max_bytes: 'Password must be at most {max_bytes} bytes (UTF-8); non-ASCII characters such as Chinese take 2–4 bytes each'
     max_length: Password must be at most {max_length} characters
     min_length: Password must be at least {min_length} characters
     needs_digit: Password must contain a digit

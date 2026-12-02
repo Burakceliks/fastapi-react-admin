@@ -108,8 +108,8 @@ async def validate_password_strength(db: AsyncSession, new_password: str) -> Non
         raise errors.RequestError(msg=t('error.password.max_length', max_length=settings.USER_PASSWORD_MAX_LENGTH))
 
     if len(new_password.encode('utf-8')) > BCRYPT_MAX_PASSWORD_BYTES:
-        max_bytes = min(settings.USER_PASSWORD_MAX_LENGTH, BCRYPT_MAX_PASSWORD_BYTES)
-        raise errors.RequestError(msg=t('error.password.max_length', max_length=max_bytes))
+        # 按字节说，不按字符：27 个汉字（81 字节）被拒时，「最多 32 个字符」会让人数半天也对不上
+        raise errors.RequestError(msg=t('error.password.max_bytes', max_bytes=BCRYPT_MAX_PASSWORD_BYTES))
 
     if not is_has_number(new_password):
         raise errors.RequestError(msg=t('error.password.needs_digit'))
