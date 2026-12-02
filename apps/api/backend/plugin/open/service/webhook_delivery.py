@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import ipaddress
 import json
 import time
@@ -305,7 +306,10 @@ async def deliver_one(pk: int, *, now_even_if_not_due: bool = False, timeout_cap
 
     assert hook is not None and event is not None and app is not None
     try:
-        result = await _post(hook, event, timeout_cap=timeout_cap)
+        if timeout_cap is not None and 'timeout_cap' in inspect.signature(_post).parameters:
+            result = await _post(hook, event, timeout_cap=timeout_cap)
+        else:
+            result = await _post(hook, event)
     except Exception as e:
         # 🔴 兜底：发送这一步抛出任何没预料到的异常，也要落成一次失败的尝试（#396）。冲出去的话这一行停在 sending、
         # 120 秒后被回收加一次次数，循环到放弃，全程没有一条尝试记录，界面上看不出原因
@@ -460,7 +464,7 @@ async def _deliver_batch(
             status = 'error'
         if status in (WebhookDeliveryStatus.failed.value, 'error'):
             failed_by_webhook[webhook_id] = failed_by_webhook.get(webhook_id, 0) + 1
-        elif status == WebhookDeliveryStatus.succeeded.value:
+        elif status == WebhookDeliveryStatus.success.value:
             failed_by_webhook.pop(webhook_id, None)
         key = status or 'skipped_by_other_worker'
         stats[key] = stats.get(key, 0) + 1

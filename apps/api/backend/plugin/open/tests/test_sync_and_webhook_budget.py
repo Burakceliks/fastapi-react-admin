@@ -59,7 +59,7 @@ def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.MonkeyPatch
         _ = timeout_cap
         delivered.append(pk)
         await asyncio.sleep(0.06)
-        return 'succeeded'
+        return 'success'
 
     monkeypatch.setattr(webhook_delivery, 'async_db_session', FakeSessionFactory())
     monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'reclaim_stale', fake_reclaim)
@@ -68,7 +68,7 @@ def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.MonkeyPatch
 
     stats = asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=0.1))
     assert len(delivered) < 4
-    assert stats.get('succeeded') == len(delivered)
+    assert stats.get('success') == len(delivered)
 
 
 def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,7 +99,7 @@ def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeypatch: 
         _ = timeout_cap
         await asyncio.sleep(0)
         attempted.append(pk)
-        return 'failed' if pk <= 4 else 'succeeded'
+        return 'failed' if pk <= 4 else 'success'
 
     monkeypatch.setattr(webhook_delivery, 'async_db_session', FakeSessionFactory())
     monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'reclaim_stale', fake_reclaim)
@@ -109,6 +109,6 @@ def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeypatch: 
     stats = asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=5.0))
     assert 5 in attempted
     assert 6 in attempted
-    assert stats.get('succeeded') == 2
+    assert stats.get('success') == 2
     assert stats.get('failed') == 2
     assert stats.get('skipped_unhealthy_endpoint') == 2
