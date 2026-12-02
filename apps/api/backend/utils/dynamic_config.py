@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.log import log
 from backend.common.secret_keys import is_secret_key_name
-from backend.core.conf import settings
+from backend.core.conf import PROD_PASSWORD_MIN_LENGTH, settings
 from backend.plugin.core import check_plugin_installed
 from backend.utils.serializers import select_list_serialize
 
@@ -216,6 +216,9 @@ def check_dynamic_int_bounds(key: str, raw: str) -> str | None:
         return None
 
     low, high = bounds
+    if key == 'USER_PASSWORD_MIN_LENGTH' and settings.ENVIRONMENT == 'prod':
+        # prod 不许在参数配置页把最短长度调到 8 以下（#471）；读取侧另有兜底，挡的是「页面上写着 6、实际按 8」这种不一致
+        low = max(low, PROD_PASSWORD_MIN_LENGTH)
     try:
         value = int(raw)
     except (TypeError, ValueError):
@@ -250,6 +253,11 @@ async def load_user_security_config(db: AsyncSession) -> None:
         log.error(f'参数配置 {problem}，两项都回落到默认值')
         settings.USER_PASSWORD_MIN_LENGTH = _ENV_DEFAULTS.USER_PASSWORD_MIN_LENGTH
         settings.USER_PASSWORD_MAX_LENGTH = _ENV_DEFAULTS.USER_PASSWORD_MAX_LENGTH
+    # 🔴 prod 的下限在这里兜，不靠启动检查（#471）：启动检查只看 `.env`，而这里刚把参数配置表里的值写进 settings ——
+    # 种子是 '6'，写入侧闸门上线前存进去的可能更小。比下限松的一律按下限算，比它严的照用
+    if settings.ENVIRONMENT == 'prod' and settings.USER_PASSWORD_MIN_LENGTH < PROD_PASSWORD_MIN_LENGTH:
+        settings.USER_PASSWORD_MIN_LENGTH = PROD_PASSWORD_MIN_LENGTH
+        settings.USER_PASSWORD_MAX_LENGTH = max(settings.USER_PASSWORD_MAX_LENGTH, PROD_PASSWORD_MIN_LENGTH)
 
 
 #: 有大小关系的一对配置：(下限键, 上限键)。各自的范围在 `DYNAMIC_INT_BOUNDS`，这里只管两者之间

@@ -121,7 +121,9 @@ async def validate_password_strength(db: AsyncSession, new_password: str) -> Non
         raise errors.RequestError(msg=t('error.password.needs_special_char'))
 
 
-async def validate_new_password(db: AsyncSession, user_id: int, new_password: str) -> None:
+async def validate_new_password(
+    db: AsyncSession, user_id: int, new_password: str, *, current_hash: str | None = None
+) -> None:
     """
     验证新密码：强度 + 历史复用，给「用户已存在」的改密/重置密码场景用。
     新建用户场景（没有 `user_id`）请直接调 `validate_password_strength()`。
@@ -129,9 +131,16 @@ async def validate_new_password(db: AsyncSession, user_id: int, new_password: st
     :param db: 数据库会话
     :param user_id: 用户ID
     :param new_password: 新密码
+    :param current_hash: 当前在用的密码 hash（没有密码的账号传 None）
     :return:
     """
     await validate_password_strength(db, new_password)
+
+    # 🔴 历史表只存**被换掉**的密码，当前在用的那个要等下次被换掉才进去（#471）。不单独比它的话，
+    # 新密码 = 当前密码会放行、还刷新改密时间 —— 等于给快过期的密码「续期」一次。
+    # 网页端前端拦着，移动端和直接调接口拦不住
+    if current_hash and password_verify(new_password, current_hash):
+        raise errors.RequestError(msg=t('error.password.same_as_current'))
 
     password_history = await user_password_history_dao.get_by_user_id(db, user_id)
 

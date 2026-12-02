@@ -1002,6 +1002,12 @@ def _warn_insecure_production_cookies(s: Settings) -> None:
         )
 
 
+#: prod 下密码最短长度的下限。🔴 不只启动检查用：运行时每次校验密码都会先从参数配置表读一遍
+#: （`load_user_security_config`），种子里是 6、参数配置页还能写成 1 —— 只看 `.env` 的启动检查保证不了什么（#471）。
+#: 读取侧和写入侧都按它兜底，见 `utils/dynamic_config.py`
+PROD_PASSWORD_MIN_LENGTH = 8
+
+
 def check_production_settings(s: Settings) -> None:
     """prod 启动前置校验 —— 一次性收集**全部**问题后 fail-fast
 
@@ -1053,8 +1059,8 @@ def check_production_settings(s: Settings) -> None:
     # 启动检查只看 `.env` 的话拦了也是假象。开不开由部署方决定；登录爆破由下面的限流和账号 / IP 锁定兜着
     if not s.REQUEST_LIMITER_ENABLED:
         problems.append('REQUEST_LIMITER_ENABLED 在 prod 必须为 true —— 它是登录爆破的唯一一道闸')
-    if s.USER_PASSWORD_MIN_LENGTH < 8:
-        problems.append(f'USER_PASSWORD_MIN_LENGTH={s.USER_PASSWORD_MIN_LENGTH}，prod 最低 8')
+    if s.USER_PASSWORD_MIN_LENGTH < PROD_PASSWORD_MIN_LENGTH:
+        problems.append(f'USER_PASSWORD_MIN_LENGTH={s.USER_PASSWORD_MIN_LENGTH}，prod 最低 {PROD_PASSWORD_MIN_LENGTH}')
     bad_origins = [o for o in s.CORS_ALLOWED_ORIGINS if o == '*' or 'localhost' in o or '127.0.0.1' in o]
     if bad_origins:
         problems.append(f'CORS_ALLOWED_ORIGINS 含本地 / 通配来源：{bad_origins}')
