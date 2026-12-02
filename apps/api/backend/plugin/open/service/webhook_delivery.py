@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import ipaddress
 import json
 import time
@@ -161,7 +160,15 @@ def _full_size(resp: httpx.Response) -> str:
     return declared if declared.isdigit() else f'超过 {settings.OPERA_LOG_RESPONSE_MAX_SIZE}'
 
 
-async def _post(hook: OpenWebhook, event: OpenEvent, *, timeout_cap: float | None = None) -> AttemptResult:
+def _request_limit() -> float:
+    """一次投递（DNS 检查 + 发送 + 读响应）最多花多久
+
+    总时长还要明显短于「停在发送中多久算 worker 死了」：否则还在发的这一行会被 reclaim_stale 抢回去再发一遍
+    """
+    return min(settings.OPEN_WEBHOOK_TIMEOUT_SECONDS, settings.OPEN_WEBHOOK_SENDING_STALE_SECONDS / 2)
+
+
+async def _post(hook: OpenWebhook, event: OpenEvent) -> AttemptResult:
     body = event.payload.encode()
     ts = int(time.time())
     headers = {
@@ -186,10 +193,7 @@ async def _post(hook: OpenWebhook, event: OpenEvent, *, timeout_cap: float | Non
     def _ms() -> int:
         return int((time.perf_counter() - started) * 1000)
 
-    # 总时长还要明显短于「停在发送中多久算 worker 死了」：否则还在发的这一行会被 reclaim_stale 抢回去再发一遍
-    limit = min(settings.OPEN_WEBHOOK_TIMEOUT_SECONDS, settings.OPEN_WEBHOOK_SENDING_STALE_SECONDS / 2)
-    if timeout_cap is not None:
-        limit = min(limit, max(0.1, timeout_cap))
+    limit = _request_limit()
     try:
         # 🔴 httpx 的 timeout 是 connect / read / write / pool **各自**的上限，不是整次请求的：对方每隔不到 limit 秒
         # 回一个字节，这次投递就一直挂着，直到任务级 with_timeout 把它取消 —— 取消时不落库，这一行停在 sending，
@@ -286,7 +290,7 @@ def _settle_values(result: AttemptResult, *, attempts: int, is_ping: bool) -> di
     return values
 
 
-async def deliver_one(pk: int, *, now_even_if_not_due: bool = False, timeout_cap: float | None = None) -> str | None:
+async def deliver_one(pk: int, *, now_even_if_not_due: bool = False) -> str | None:
     """抢一行、发、落终态。返回新状态（没抢到返回 None）"""
     async with async_db_session.begin() as db:
         if not await open_webhook_delivery_dao.claim(db, pk, any_retryable=now_even_if_not_due):
@@ -306,10 +310,7 @@ async def deliver_one(pk: int, *, now_even_if_not_due: bool = False, timeout_cap
 
     assert hook is not None and event is not None and app is not None
     try:
-        if timeout_cap is not None and 'timeout_cap' in inspect.signature(_post).parameters:
-            result = await _post(hook, event, timeout_cap=timeout_cap)
-        else:
-            result = await _post(hook, event)
+        result = await _post(hook, event)
     except Exception as e:
         # 🔴 兜底：发送这一步抛出任何没预料到的异常，也要落成一次失败的尝试（#396）。冲出去的话这一行停在 sending、
         # 120 秒后被回收加一次次数，循环到放弃，全程没有一条尝试记录，界面上看不出原因
@@ -450,14 +451,16 @@ async def _deliver_batch(
     stats: dict[str, int],
 ) -> bool:
     for pk, webhook_id in _interleave_by_webhook(rows):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        # 🔴 剩余预算不够一次完整超时就不开始这一行，留给下一轮：不能把超时截短 —— 截短后对方只是慢一点也会落成一次
+        # 失败，`attempts` 和端点连续失败都涨，攒够了端点被自动停用。
+        # 本轮第一行总是发（`stats` 为空 = 还没发过），免得超时配得比预算长时一行都发不出
+        if stats and deadline - time.monotonic() < _request_limit():
             return True
         if failed_by_webhook.get(webhook_id, 0) >= MAX_ENDPOINT_FAILURES_PER_RUN:
             stats['skipped_unhealthy_endpoint'] = stats.get('skipped_unhealthy_endpoint', 0) + 1
             continue
         try:
-            status = await deliver_one(pk, timeout_cap=remaining)
+            status = await deliver_one(pk)
         except Exception as e:
             # 一行出错不能让同一批里排在后面的（别的应用的）投递这一轮都不发（#396）
             log.error(f'Webhook 投递 {pk} 处理失败：{e!r}')

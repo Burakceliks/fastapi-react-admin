@@ -257,5 +257,10 @@ worker 里异常冲出 `deliver_pending`，同一批里排在后面的**别的�
 
 **症状**：`deliver_pending` 在默认队列无总时长上限，死端点会长时间占满 worker 阻塞 `health.heartbeat`，并且每轮按 id 从头扫描会让低 id 死端点饿死高 id 正常端点；`updated_since` 接近 `datetime.min` 时减回看窗口会抛 `OverflowError`（500）。
 **根因**：单轮投递未限制总预算与剩余超时，也未按端点轮询或熔断；`datetime.min` 在负 UTC 偏移下做 `astimezone` 仍会溢出。
-**修法**：保持 `open.webhook_deliver_pending` 在默认队列；`deliver_pending` 增加 60s 总预算并把剩余预算传给 `timeout_cap`，同批按 `webhook_id` 轮询且同一轮连续失败 2 次后跳过该端点；`_apply_sync_lookback` 改用 `1970-01-01 UTC` 下限。
-**实测证据**：`tests/test_sync_and_webhook_budget` 覆盖下限钳位与负偏移转换、轮询交错、预算截断以及死端点跳过。
+**修法**：保持 `open.webhook_deliver_pending` 在默认队列；`deliver_pending` 增加 60s 总预算，同批按 `webhook_id` 轮询且同一轮连续失败 2 次后跳过该端点；`_apply_sync_lookback` 改用 `1970-01-01 UTC` 下限。
+🔴 **预算不够就不开始，不能把超时截短**：第一版把剩余预算当 `timeout_cap` 传进 `_post`，预算快用完时开始的那一行超时被截到零点几秒，
+对方只是正常地慢一点也落成一次失败 —— `attempts` 涨、端点连续失败涨，攒到阈值端点被**自动停用**，而对方没有任何问题。
+现在剩余预算不足一次完整的 `_request_limit()` 就停、留给下一轮；本轮第一行总是发（超时配得比预算长时不至于一行都发不出）。
+**实测证据**：`tests/test_sync_and_webhook_budget.py` 6 条（下限钳位与负偏移转换、轮询交错、预算停止、第一行总发、死端点跳过）。
+变异：换回「剩余 > 0 就开始」→ 预算那条红（第三行带着不足一次超时的余量开始了）+ 第一行那条红；去掉「第一行总发」→ 第一行那条红。
+PostgreSQL 私有库上 `plugin/open` + 队列守卫 140 条全过（2026-12-02）。SQL Server / MySQL 没跑。
