@@ -1076,6 +1076,36 @@ class TestUnsendableUrl:
                 run_db(lambda db, pk=pk: _hard_delete_dept(db, pk))
 
 
+def test_failing_endpoints_are_delivered_after_healthy_ones(
+    client: TestClient,
+    token_headers: dict[str, str],
+    subscribed: dict[str, Any],
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#473：最近失败过的端点即使投递行 id 更小也排在正常端点之后 —— 真查询（外连接端点表、按连续失败分两遍）"""
+    hooks = [subscribed['hook']['id'], create_hook(client, token_headers, subscribed['app']['id'])['id']]
+    dept_id = create_dept(client, token_headers, 'H')
+    # 让 id 更小的那一行所属的端点「失败过」：按 id 排的话它在前，这条测试才区分得开新旧两种顺序
+    (failing_hook, failing_row), (_, healthy_row) = sorted(
+        ((h, deliveries_of(h)[0]) for h in hooks), key=lambda pair: pair[1].id
+    )
+    set_hook(failing_hook, consecutive_failures=3)
+    order: list[int] = []
+    real_deliver_one = webhook_delivery.deliver_one
+
+    async def _deliver_one(pk: int, **kwargs: Any) -> Any:
+        order.append(pk)
+        return await real_deliver_one(pk, **kwargs)
+
+    monkeypatch.setattr(webhook_delivery, 'deliver_one', _deliver_one)
+    try:
+        client.portal.call(webhook_delivery.deliver_pending)
+        assert order == [healthy_row.id, failing_row.id]
+    finally:
+        run_db(lambda db: _hard_delete_dept(db, dept_id))
+
+
 def test_deliver_pending_survives_a_row_that_raises_before_sending(
     client: TestClient,
     token_headers: dict[str, str],

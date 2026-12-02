@@ -20,7 +20,7 @@ import ipaddress
 import json
 import time
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -444,39 +444,51 @@ def _interleave_by_webhook(rows: list[tuple[int, int]]) -> list[tuple[int, int]]
     return ordered
 
 
-async def _deliver_batch(
-    rows: list[tuple[int, int]],
-    deadline: float,
-    failed_by_webhook: dict[int, int],
-    stats: dict[str, int],
-) -> bool:
+@dataclass
+class _Run:
+    """一轮 `deliver_pending` 的状态"""
+
+    deadline: float
+    stats: dict[str, int] = field(default_factory=dict)
+    failed_by_webhook: dict[int, int] = field(default_factory=dict)
+    started: bool = False  # 本轮是否已经真的开始过一次投递（抢没抢到都算）
+
+    def count(self, key: str) -> None:
+        self.stats[key] = self.stats.get(key, 0) + 1
+
+
+# 记作「这个端点本轮又失败了一次」的结果：exhausted 也算 —— 用完次数的最后一次 / 410 都是真发了、真失败了
+_FAILED_STATUSES = (WebhookDeliveryStatus.failed.value, WebhookDeliveryStatus.exhausted.value, 'error')
+
+
+async def _deliver_batch(rows: list[tuple[int, int]], run: _Run) -> bool:
+    """发一批；预算不够再开始一行时返回 True"""
     for pk, webhook_id in _interleave_by_webhook(rows):
         # 🔴 剩余预算不够一次完整超时就不开始这一行，留给下一轮：不能把超时截短 —— 截短后对方只是慢一点也会落成一次
         # 失败，`attempts` 和端点连续失败都涨，攒够了端点被自动停用。
-        # 本轮第一行总是发（`stats` 为空 = 还没发过），免得超时配得比预算长时一行都发不出
-        if stats and deadline - time.monotonic() < _request_limit():
+        # 本轮第一行总是发，免得超时配得比预算长时一行都发不出
+        if run.started and run.deadline - time.monotonic() < _request_limit():
             return True
-        if failed_by_webhook.get(webhook_id, 0) >= MAX_ENDPOINT_FAILURES_PER_RUN:
-            stats['skipped_unhealthy_endpoint'] = stats.get('skipped_unhealthy_endpoint', 0) + 1
+        if run.failed_by_webhook.get(webhook_id, 0) >= MAX_ENDPOINT_FAILURES_PER_RUN:
+            run.count('skipped_unhealthy_endpoint')
             continue
+        run.started = True
         try:
             status = await deliver_one(pk)
         except Exception as e:
             # 一行出错不能让同一批里排在后面的（别的应用的）投递这一轮都不发（#396）
             log.error(f'Webhook 投递 {pk} 处理失败：{e!r}')
             status = 'error'
-        if status in (WebhookDeliveryStatus.failed.value, 'error'):
-            failed_by_webhook[webhook_id] = failed_by_webhook.get(webhook_id, 0) + 1
+        if status in _FAILED_STATUSES:
+            run.failed_by_webhook[webhook_id] = run.failed_by_webhook.get(webhook_id, 0) + 1
         elif status == WebhookDeliveryStatus.success.value:
-            failed_by_webhook.pop(webhook_id, None)
-        key = status or 'skipped_by_other_worker'
-        stats[key] = stats.get(key, 0) + 1
+            run.failed_by_webhook.pop(webhook_id, None)
+        run.count(status or 'skipped_by_other_worker')
     return False
 
 
 async def deliver_pending(time_budget_seconds: float = DELIVER_PENDING_TIME_BUDGET_SECONDS) -> dict[str, int]:
-    stats: dict[str, int] = {}
-    deadline = time.monotonic() + max(0.0, time_budget_seconds)
+    run = _Run(deadline=time.monotonic() + max(0.0, time_budget_seconds))
     async with async_db_session.begin() as db:
         stale = await open_webhook_delivery_dao.reclaim_stale(
             db,
@@ -484,21 +496,25 @@ async def deliver_pending(time_budget_seconds: float = DELIVER_PENDING_TIME_BUDG
             max_attempts=max_attempts(),
         )
     if stale:
-        stats['stale'] = stale
+        run.stats['stale'] = stale
         log.warning(f'Webhook 投递：{stale} 行停在「发送中」过久，已改回失败重试')
-    last_id = 0
     batch = max(1, settings.OPEN_WEBHOOK_DELIVERY_BATCH)
-    failed_by_webhook: dict[int, int] = {}
-    while time.monotonic() < deadline:
-        async with async_db_session() as db:
-            rows = await open_webhook_delivery_dao.due_targets(db, after_id=last_id, limit=batch, now=timezone.now())
-        if not rows:
-            break
-        last_id = rows[-1][0]
-        budget_reached = await _deliver_batch(rows, deadline, failed_by_webhook, stats)
-        if budget_reached or len(rows) < batch:
-            break
-    return stats
+    # 正常端点先发完，再轮到最近失败过的：死端点的积压不能每轮都排在前面把预算耗光
+    for failing in (False, True):
+        last_id = 0
+        while time.monotonic() < run.deadline:
+            async with async_db_session() as db:
+                rows = await open_webhook_delivery_dao.due_targets(
+                    db, after_id=last_id, limit=batch, now=timezone.now(), failing=failing
+                )
+            if not rows:
+                break
+            last_id = rows[-1][0]
+            if await _deliver_batch(rows, run):
+                return run.stats
+            if len(rows) < batch:
+                break
+    return run.stats
 
 
 def attempt_headers_json(value: Any) -> Any:

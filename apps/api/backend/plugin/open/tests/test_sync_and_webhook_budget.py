@@ -32,133 +32,110 @@ def test_interleave_by_webhook_round_robins_endpoints() -> None:
     assert webhook_delivery._interleave_by_webhook(rows) == [(1, 10), (4, 20), (2, 10), (5, 20), (3, 10)]
 
 
-def test_deliver_pending_stops_after_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    @asynccontextmanager
-    async def fake_session():
-        yield object()
+class FakeDb:
+    """`deliver_pending` 用到的库访问全打桩：回收返回 `stale` 行，`due_targets` 按「正常 / 失败过」两遍给出各自的行"""
 
-    class FakeSessionFactory:
-        def __call__(self) -> object:
-            return fake_session()
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, *, healthy: list[tuple[int, int]], failing=(), stale: int = 0
+    ) -> None:
+        self.pages = {False: [list(healthy), []], True: [list(failing), []]}
+        self.stale = stale
 
-        def begin(self) -> object:
-            return fake_session()
+        @asynccontextmanager
+        async def session():
+            yield object()
 
-    async def fake_reclaim(*_a, **_kw):
-        await asyncio.sleep(0)
-        return 0
+        class Factory:
+            def __call__(self) -> object:
+                return session()
 
-    batches = [[(1, 10), (2, 10), (3, 10), (4, 10)], []]
+            def begin(self) -> object:
+                return session()
 
-    async def fake_due_targets(*_a, **_kw):
-        await asyncio.sleep(0)
-        return batches.pop(0) if batches else []
+        async def reclaim(*_a, **_kw) -> int:
+            await asyncio.sleep(0)
+            return self.stale
 
-    delivered: list[int] = []
+        async def due_targets(*_a, failing: bool, **_kw) -> list[tuple[int, int]]:
+            await asyncio.sleep(0)
+            pages = self.pages[failing]
+            return pages.pop(0) if pages else []
 
-    started_with: list[float] = []
+        monkeypatch.setattr(webhook_delivery, 'async_db_session', Factory())
+        monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'reclaim_stale', reclaim)
+        monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'due_targets', due_targets)
 
-    async def fake_deliver_one(pk: int):
-        started_with.append(deadline_box[0] - time.monotonic())
-        delivered.append(pk)
-        await asyncio.sleep(0.35)
-        return 'success'
 
-    monkeypatch.setattr(webhook_delivery, 'async_db_session', FakeSessionFactory())
-    monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'reclaim_stale', fake_reclaim)
-    monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'due_targets', fake_due_targets)
-    monkeypatch.setattr(webhook_delivery, 'deliver_one', fake_deliver_one)
-
-    # 单次投递最长 0.4 秒；预算 1 秒：0 秒、0.35 秒各开始一行，0.7 秒时只剩 0.3 秒、不够一次完整超时 → 停
+def test_deliver_pending_never_starts_a_row_it_cannot_give_a_full_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """单次投递最长 0.4 秒、整轮预算 1 秒：开始的每一行都还剩一次完整超时，剩下的留给下一轮"""
+    FakeDb(monkeypatch, healthy=[(pk, 10 + pk) for pk in range(1, 11)])
     monkeypatch.setattr(webhook_delivery.settings, 'OPEN_WEBHOOK_TIMEOUT_SECONDS', 0.4)
-    real_monotonic = time.monotonic
-    deadline_box = [real_monotonic() + 1.0]
+    left_at_start: list[float] = []
+    deadline = [0.0]
+
+    async def fake_deliver_one(_pk: int) -> str:
+        left_at_start.append(deadline[0] - time.monotonic())
+        await asyncio.sleep(0.1)
+        return 'success'
+
+    monkeypatch.setattr(webhook_delivery, 'deliver_one', fake_deliver_one)
+    deadline[0] = time.monotonic() + 1.0
     stats = asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=1.0))
-    assert delivered == [1, 2]
-    assert stats.get('success') == 2
-    # 开始的每一行都还有一次完整超时的余量 —— 没有哪一行是带着被截短的超时发出去的
-    assert all(left >= 0.4 - 0.05 for left in started_with)
+    # 不依赖具体发了几行（CI 负载会抖）：发了、没发完、而且没有哪一行是带着被截短的超时开始的
+    assert 1 <= len(left_at_start) < 10
+    assert stats.get('success') == len(left_at_start)
+    assert all(left >= 0.4 - 0.05 for left in left_at_start), left_at_start
 
 
-def test_deliver_pending_always_starts_the_first_row(monkeypatch: pytest.MonkeyPatch) -> None:
-    """超时配得比整轮预算还长时，也至少发一行，不能一行都发不出去"""
-
-    @asynccontextmanager
-    async def fake_session():
-        yield object()
-
-    class FakeSessionFactory:
-        def __call__(self) -> object:
-            return fake_session()
-
-        def begin(self) -> object:
-            return fake_session()
-
-    async def fake_reclaim(*_a, **_kw):
-        await asyncio.sleep(0)
-        return 0
-
-    batches = [[(1, 10), (2, 20)], []]
-
-    async def fake_due_targets(*_a, **_kw):
-        await asyncio.sleep(0)
-        return batches.pop(0) if batches else []
-
+@pytest.mark.parametrize('stale', [0, 3])
+def test_deliver_pending_always_starts_the_first_row(monkeypatch: pytest.MonkeyPatch, stale: int) -> None:
+    """超时配得比整轮预算还长时也至少发一行；回收过停住的行（`stats` 里先有了 `stale`）不能算「已经发过」"""
+    FakeDb(monkeypatch, healthy=[(1, 10), (2, 20)], stale=stale)
+    monkeypatch.setattr(webhook_delivery.settings, 'OPEN_WEBHOOK_TIMEOUT_SECONDS', 15)
     delivered: list[int] = []
 
-    async def fake_deliver_one(pk: int):
+    async def fake_deliver_one(pk: int) -> str:
         await asyncio.sleep(0)
         delivered.append(pk)
         return 'success'
 
-    monkeypatch.setattr(webhook_delivery, 'async_db_session', FakeSessionFactory())
-    monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'reclaim_stale', fake_reclaim)
-    monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'due_targets', fake_due_targets)
     monkeypatch.setattr(webhook_delivery, 'deliver_one', fake_deliver_one)
-    monkeypatch.setattr(webhook_delivery.settings, 'OPEN_WEBHOOK_TIMEOUT_SECONDS', 15)
-
     asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=1.0))
     assert delivered == [1]
 
 
-def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(monkeypatch: pytest.MonkeyPatch) -> None:
-    @asynccontextmanager
-    async def fake_session():
-        yield object()
-
-    class FakeSessionFactory:
-        def __call__(self) -> object:
-            return fake_session()
-
-        def begin(self) -> object:
-            return fake_session()
-
-    async def fake_reclaim(*_a, **_kw):
-        await asyncio.sleep(0)
-        return 0
-
-    batches = [[(1, 10), (2, 10), (3, 10), (4, 10), (5, 20), (6, 20)], []]
-
-    async def fake_due_targets(*_a, **_kw):
-        await asyncio.sleep(0)
-        return batches.pop(0) if batches else []
-
+@pytest.mark.parametrize('dead_status', ['failed', 'exhausted'])
+def test_deliver_pending_skips_blackhole_endpoint_for_healthy_ones(
+    monkeypatch: pytest.MonkeyPatch, dead_status: str
+) -> None:
+    """`exhausted` 也是一次真实的失败（用完次数的最后一次 / 410），同样计入本轮的连续失败"""
+    FakeDb(monkeypatch, healthy=[(1, 10), (2, 10), (3, 10), (4, 10), (5, 20), (6, 20)])
+    monkeypatch.setattr(webhook_delivery.settings, 'OPEN_WEBHOOK_TIMEOUT_SECONDS', 0.1)
     attempted: list[int] = []
 
-    async def fake_deliver_one(pk: int):
+    async def fake_deliver_one(pk: int) -> str:
         await asyncio.sleep(0)
         attempted.append(pk)
-        return 'failed' if pk <= 4 else 'success'
+        return dead_status if pk <= 4 else 'success'
 
-    monkeypatch.setattr(webhook_delivery, 'async_db_session', FakeSessionFactory())
-    monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'reclaim_stale', fake_reclaim)
-    monkeypatch.setattr(webhook_delivery.open_webhook_delivery_dao, 'due_targets', fake_due_targets)
     monkeypatch.setattr(webhook_delivery, 'deliver_one', fake_deliver_one)
-
-    monkeypatch.setattr(webhook_delivery.settings, 'OPEN_WEBHOOK_TIMEOUT_SECONDS', 0.1)
     stats = asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=5.0))
-    assert 5 in attempted
-    assert 6 in attempted
-    assert stats.get('success') == 2
-    assert stats.get('failed') == 2
+    assert attempted == [1, 5, 2, 6]
+    assert stats.get(dead_status) == 2
     assert stats.get('skipped_unhealthy_endpoint') == 2
+
+
+def test_deliver_pending_sends_to_healthy_endpoints_before_failing_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    """预算只够发一部分时，花在正常端点上：失败过的端点即使 id 更小也排在后面"""
+    FakeDb(monkeypatch, healthy=[(7, 20), (8, 21)], failing=[(1, 10), (2, 11)])
+    monkeypatch.setattr(webhook_delivery.settings, 'OPEN_WEBHOOK_TIMEOUT_SECONDS', 0.1)
+    attempted: list[int] = []
+
+    async def fake_deliver_one(pk: int) -> str:
+        await asyncio.sleep(0)
+        attempted.append(pk)
+        return 'success'
+
+    monkeypatch.setattr(webhook_delivery, 'deliver_one', fake_deliver_one)
+    asyncio.run(webhook_delivery.deliver_pending(time_budget_seconds=5.0))
+    assert attempted == [7, 8, 1, 2]
