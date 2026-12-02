@@ -226,6 +226,7 @@ error:
     webhook_scope_missing: '订阅这些事件要先给应用授权「{scopes}」：{events}'
     webhook_url_invalid: 'Webhook 地址不可用：{reason}'
   password:
+    max_bytes: '密码不能超过 {max_bytes} 字节（UTF-8 编码，中文等非英文字符每个占 2–4 字节）'
     max_length: 密码长度不能超过 {max_length} 个字符
     min_length: 密码长度不能少于 {min_length} 个字符
     needs_digit: 密码必须包含数字
