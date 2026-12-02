@@ -14,7 +14,7 @@ def test_password_verify_rejects_over_72_utf8_bytes_without_raising() -> None:
 
 def test_validate_password_strength_rejects_over_72_utf8_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _noop(_db: object) -> None:
-        return None
+        await asyncio.sleep(0)
 
     monkeypatch.setattr(password_security, 'load_user_security_config', _noop)
     with pytest.raises(errors.RequestError):
