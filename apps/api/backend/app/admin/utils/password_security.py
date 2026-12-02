@@ -108,9 +108,8 @@ async def validate_password_strength(db: AsyncSession, new_password: str) -> Non
         raise errors.RequestError(msg=t('error.password.max_length', max_length=settings.USER_PASSWORD_MAX_LENGTH))
 
     if len(new_password.encode('utf-8')) > BCRYPT_MAX_PASSWORD_BYTES:
-        raise errors.RequestError(
-            msg=t('error.password.max_length', max_length=min(settings.USER_PASSWORD_MAX_LENGTH, BCRYPT_MAX_PASSWORD_BYTES))
-        )
+        max_bytes = min(settings.USER_PASSWORD_MAX_LENGTH, BCRYPT_MAX_PASSWORD_BYTES)
+        raise errors.RequestError(msg=t('error.password.max_length', max_length=max_bytes))
 
     if not is_has_number(new_password):
         raise errors.RequestError(msg=t('error.password.needs_digit'))
